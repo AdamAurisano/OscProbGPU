@@ -872,32 +872,31 @@ consistent; multi-GPU results equal single-GPU results.
 
 **Cost** (1000 × 1000 grid, ν and ν̄, all parameters, one V100, relative to
 a probability-only evaluation of the same model; two GPUs halve the times;
-measured with the Kopp `zheevh3` before `eigh3` replaced it, which made the
-3x3 hermitian models up to ~14% slower on a V100, see [Performance](#performance)):
+`opg_bench ... grad*`, measured with `eigh3` on 2026-11-28):
 
 | Model | Parameters | P + full gradients | Weighted mode | per parameter |
 |-------|-----------:|-------------------:|--------------:|--------------:|
-| Fast    | 6  | 10.5x (0.26 s) | 10.8x (0.28 s; 13x forward) | 1.8 |
-| NSI     | 18 | 33x (0.81 s)   | 11x (0.28 s; 35x forward) | 1.8 |
-| NUNM    | 16 | 32x (0.85 s)   | 36x (0.95 s)   | 2.0 |
-| Sterile | 12 | 18x (3.0 s)    | 12x (2.0 s; 19x forward) | 1.5 |
-| Decay   | 8  | 17x (1.15 s)   | 18x (1.24 s)   | 2.1 |
-| LIV     | 60 | 123x (3.5 s)   | 20x (0.59 s; 122x forward) | 2.1 |
-| SNSI    | 19 | 42x (1.1 s)    | 32x (0.87 s; 44x forward) | 2.2 |
-| SiderealLIV | 54 | 104x (2.9 s) | 17x (0.49 s; 105x forward) | 1.9 |
-| Deco    | 10 | 54x (2.8 s)    | 56x (2.9 s)    | 5.4 |
-| OQS     | 43 | 377x (180 s)   | 13x (reverse mode; 378x forward) | 8.8 (weighted: 0.3) |
+| Fast    | 6  | 9.7x (0.28 s)  | 8.2x (0.24 s; 11x forward) | 1.6 |
+| NSI     | 18 | 31x (0.92 s)   | 9.7x (0.29 s; 32x forward) | 1.7 |
+| NUNM    | 16 | 28x (0.91 s)   | 10x (0.33 s; 30x forward) | 1.8 |
+| Sterile | 12 | 19x (3.1 s)    | 11x (1.8 s; 19x forward) | 1.6 |
+| Decay   | 8  | 17x (1.18 s)   | 18x (1.23 s)   | 2.2 |
+| LIV     | 60 | 107x (3.8 s)   | 15x (0.51 s; 109x forward) | 1.8 |
+| SNSI    | 19 | 38x (1.2 s)    | 26x (0.81 s; 41x forward) | 2.0 |
+| SiderealLIV | 54 | 87x (3.3 s) | 12x (0.44 s; 89x forward) | 1.6 |
+| Deco    | 10 | 34x (2.0 s)    | 41x (2.4 s)    | 3.4 |
+| OQS     | 43 | 352x (179 s)   | 13x (reverse mode; 358x forward) | 8.2 (weighted: 0.3) |
 
 The weighted times include uploading the weights. On the CPU the factors are
 9x, 28x, 28x, 17x and 6x for Fast, NSI, NUNM, Sterile and Decay. This is about 1.5–2 probability evaluations per
 parameter: comparable to central finite differences (2 per parameter), but
-exact. Deco (5.4) and OQS (8.8; 3.3 on the CPU) are the exceptions: Deco
+exact. Deco (3.4) and OQS (8.2; 3.3 on the CPU) are the exceptions: Deco
 carries three density matrices and their derivatives; OQS differentiates an
 8x8 matrix exponential per segment in dual arithmetic, whose GPU kernels spill
 ~17 KB of registers. The weighted modes of OQS and the hermitian models use
 reverse mode (see above), whose cost grows only weakly with the number of
 parameters: ~13 probability evaluations in total for all 43 OQS parameters,
-~20 for all 60 LIV parameters. Decay and Deco use forward mode.
+~15 for all 60 LIV parameters. Decay and Deco use forward mode.
 
 ## Validation
 
@@ -927,19 +926,18 @@ results.
 | Model | CPU | GPU (V100) | Notes |
 |-------|-----|------------|-------|
 | Fast, NSI, NUNM (scale 0) | 1.8e-13 (**0** with `OPG_OSCPROB_BITWISE`) | 1.8e-13 | |
-| NUNM (scale 1) | 4e-14 | 5e-14 | see note below |
-| Sterile 3+1 | 1.1e-11 | 1.1e-11 | dominated by round-off amplified by phases ~1e4 rad at Δm²₄₁ = 1.3 eV²; against a long-double calculation ours is 3–4x closer than OscProb in 3 of 4 test cases and comparable in the 4th |
-| Sterile 3+2, 3+3 | 9.7e-12, 1.4e-11 | 9.9e-12, 1.4e-11 (GTX 1650 Ti) | as 3+1 (Δm² up to 1.3 and 1.7 eV², complex phases); against long double 3.1e-12 and 4.5e-12 |
-| Decay | 1e-14 | 1.6e-14 | |
-| LIV | 7.7e-13 (**0** with `OPG_OSCPROB_BITWISE`) | 1e-11 | test values with large LIV phases (aT ~ 1e-21 GeV over the Earth) |
-| SNSI | 3.3e-13 (**0** with `OPG_OSCPROB_BITWISE`) | 1.5e-13 | the default build drops the common m₁²/2E term before squaring (more accurate than OscProb's form) |
-| Deco | 1.4e-13 (**0** with `OPG_OSCPROB_BITWISE`) | 9e-14 | |
+| NUNM (scale 1) | 8.4e-14 | 8.4e-14 | see note below |
+| Sterile 3+1 | 1.1e-11 | 9.6e-12 | dominated by round-off amplified by phases ~1e4 rad at Δm²₄₁ = 1.3 eV²; against a long-double calculation ours is 3–4x closer than OscProb in 3 of 4 test cases and comparable in the 4th |
+| Sterile 3+2, 3+3 | 9.7e-12, 1.4e-11 | 9.9e-12, 1.4e-11 | as 3+1 (Δm² up to 1.3 and 1.7 eV², complex phases); against long double 3.1e-12 and 4.5e-12 |
+| Decay | 1.1e-14 | 1.6e-14 | |
+| LIV | 7.7e-13 (**0** with `OPG_OSCPROB_BITWISE`) | 1.2e-12 | test values with large LIV phases (aT ~ 1e-21 GeV over the Earth) |
+| SNSI | 3.3e-13 (**0** with `OPG_OSCPROB_BITWISE`) | 5.8e-13 | the default build drops the common m₁²/2E term before squaring (more accurate than OscProb's form) |
+| Deco | 1.4e-13 (**0** with `OPG_OSCPROB_BITWISE`) | 1.4e-13 | |
 | SiderealLIV | 2.3e-13 (**0** with `OPG_OSCPROB_BITWISE`) | 3.2e-13 | as OscProb since 7c06b3e (PR #76): the cT terms carry the GeV → eV factor of the aT terms, and the sidereal terms act in vacuum too |
 | OQS | 2.9e-15 | 4.3e-14 | the 8x8 exponential follows Eigen's MatrixExponential (same Padé degrees and scaling), with a different summation order |
 
-The CPU column was measured with `eigh3` (2026-10-27), the GPU column with the
-rescaled `zheevh3` it replaced; both are dominated by OscProb's own round-off.
-On the GPU `eigh3` passes the same suite (GTX 1650 Ti).
+Both columns were measured with `eigh3` (2026-11-28; the GPU column also
+passes on a GTX 1650 Ti); both are dominated by OscProb's own round-off.
 
 Other checks: `eigh3` has an eigen-residual below 3e-13 relative on random,
 degenerate and near-degenerate matrices (1e-14 on atmospheric Hamiltonians);
@@ -998,29 +996,28 @@ and `reference/bench_oscprob.cxx`.
 
 | Model | OscProb, 1 thread¹ (cache on) | OscProbGPU CPU, 1 thread¹ | 1 x V100 | 2 x V100 | 1 V100 vs OscProb |
 |-------|------:|------:|------:|------:|------:|
-| Fast    | 5.0e4 /s | 9.6e4 /s | 7.7e7 /s | 1.5e8 /s | ~1500x |
-| Fast (float) | — | — | 1.9e8 /s | 3.5e8 /s | |
-| NSI     | 5.0e4 /s | 9.5e4 /s | 8.2e7 /s | 1.5e8 /s | ~1600x |
-| NUNM    | 4.9e4 /s | 9.0e4 /s | 7.6e7 /s | 1.5e8 /s | ~1500x |
-| Sterile | 3.2e4 /s | 1.9e4 /s | 1.2e7 /s | 2.4e7 /s | ~390x |
-| Decay   | 1.4e4 /s | 6.8e4 /s | 2.9e7 /s | 5.8e7 /s | ~2100x |
-| LIV     | | | 7.2e7 /s | | |
-| SNSI    | | | 7.6e7 /s | | |
-| SiderealLIV | | | 7.2e7 /s | | |
-| Deco    | | | 3.8e7 /s | | |
-| OQS     | | | 4.1e6 /s | | |
+| Fast    | 5.0e4 /s | 9.6e4 /s | 7.3e7 /s | 1.3e8 /s | ~1500x |
+| Fast (float) | — | — | 1.7e8 /s | 2.8e8 /s | |
+| NSI     | 5.0e4 /s | 9.5e4 /s | 7.1e7 /s | 1.2e8 /s | ~1400x |
+| NUNM    | 4.9e4 /s | 9.0e4 /s | 6.5e7 /s | 1.2e8 /s | ~1300x |
+| Sterile | 3.2e4 /s | 1.9e4 /s | 1.2e7 /s | 2.3e7 /s | ~380x |
+| Decay   | 1.4e4 /s | 6.8e4 /s | 2.9e7 /s | 5.9e7 /s | ~2100x |
+| LIV     | | | 5.8e7 /s | | |
+| SNSI    | | | 6.7e7 /s | | |
+| SiderealLIV | | | 5.3e7 /s | | |
+| Deco    | | | 3.4e7 /s | | |
+| OQS     | | | 4.2e6 /s | | |
 
 ¹ Intel Core Ultra 5 225H (a different machine from the GPU host), so the last
 column is indicative. GPU times exclude the one-off set-up (context creation,
 uploads) and the device-to-host copy of the 144 MB result (~12 ms).
 
-The V100 numbers were measured with the rescaled Kopp `zheevh3`. Its
-replacement `eigh3` (the default since 2026-10-27; see
-[Differences from OscProb](#differences-from-oscprob)) gives, on 1 V100:
-Fast 7.8e7 /s (float 1.7e8 /s), NSI 7.3e7 /s, NUNM 6.7e7 /s, LIV 6.2e7 /s,
-SNSI 6.5e7 /s, i.e. 0–14% slower than the table. On a GTX 1650 Ti it is
-about 20% slower (Fast probabilities 1.28 s against 1.05 s, weighted
-gradient 5.9 s against 5.0 s, binned 0.29 s against 0.24 s), and about 12%
+The V100 numbers were measured on 2026-11-28 with `eigh3`, the default
+eigensolver since 2026-10-27 (see
+[Differences from OscProb](#differences-from-oscprob)), on a shared server
+(other jobs on the other GPUs; expect a few % of noise). Against the
+rescaled Kopp `zheevh3` it replaced, `eigh3` is 0–14% slower in the 3x3
+hermitian models on a V100, about 20% on a GTX 1650 Ti, and about 12%
 slower end to end in a CPU fit. `OPG_OSCPROB_BITWISE=ON` restores the Kopp
 solver.
 
@@ -1034,20 +1031,19 @@ PREM within the noise (same card, interleaved runs before/after: Fast double
 averages and event lists 0%).
 
 Binned: 40 x 20 bins with 8 nodes per direction (and per layer piece):
-5.4 ms per evaluation on 1 V100, 3.4 ms on 2 (4.3 s single-thread CPU).
+6.5 ms per evaluation on 1 V100, 3.9 ms on 2 (4.3 s single-thread CPU).
 
-Gradients (Fast, 6 parameters, 1 V100; 2 V100 in brackets; `opg_bench ... grad*`; Kopp `zheevh3`
-era, Fast's throughput is unchanged with `eigh3`):
+Gradients (Fast, 6 parameters, 1 V100; 2 V100 in brackets; `opg_bench ... grad*`):
 
 | Mode | Probabilities | + gradients | Weighted |
 |------|------:|------:|------:|
-| Grid 1000 x 1000, ν and ν̄ | 24 ms | 0.26 s (10.5x) | 0.29 s |
-| Binned 40 x 20, 8 GL nodes | 5.4 ms (3.4) | 56 ms (35) | 56 ms (35) |
-| Event list, 10⁶ events | 0.12 s (0.09) | — | 0.46 s (0.28); per analysis bin (800 bins) 0.48 s (0.31) |
+| Grid 1000 x 1000, ν and ν̄ | 29 ms (15) | 0.28 s (0.14; 9.7x) | 0.24 s (0.17) |
+| Binned 40 x 20, 8 GL nodes | 6.4 ms (4.0) | 62 ms (39) | 42 ms (29) |
+| Event list, 10⁶ events | 0.11 s (0.11) | — | 0.57 s (0.34); per analysis bin (800 bins) 0.42 s (0.29) |
 
 Event-list times include uploading the events. With weights already on the
 GPU (`weighted_gradient_device`, or CUDA arrays from Python) the grid weighted
-gradient takes 0.26 s on 1 V100 (0.13 s on 2) instead of 0.29 s (0.17 s). Other models: see
+gradient takes 0.21 s on 1 V100 (0.12 s on 2) instead of 0.24 s (0.17 s). Other models: see
 [Gradients](#gradients). The `gradient_fit.py` example (1200 bins, 4 GL nodes
 per direction, 4 parameters including the outer-core Z/A) converges in 6
 Levenberg–Marquardt iterations in 0.06 s on one V100.
