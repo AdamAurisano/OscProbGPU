@@ -80,10 +80,15 @@ namespace opg {
         }
     };
 
-    /// Owning pinned host buffer.
+    /// Owning host staging buffer: pinned (page-locked) when possible. If the
+    /// system cannot lock that much memory (cudaMallocHost fails, e.g. the
+    /// multi-GPU full gradient of a large grid on a busy machine), it falls back
+    /// to ordinary pageable memory: cudaMemcpyAsync still works on it, only
+    /// slower and without overlap, instead of aborting the calculation.
     template <class T> struct PinnedBuf {
-        T*     ptr = nullptr;
-        size_t n   = 0;
+        T*     ptr    = nullptr;
+        size_t n      = 0;
+        bool   pinned = false;
 
         PinnedBuf() = default;
         PinnedBuf(const PinnedBuf&) = delete;
@@ -92,16 +97,32 @@ namespace opg {
 
         void release()
         {
-          if (ptr) cudaFreeHost(ptr);
-          ptr = nullptr;
-          n   = 0;
+          if (ptr) {
+            if (pinned) cudaFreeHost(ptr);
+            else std::free(ptr);
+          }
+          ptr    = nullptr;
+          n      = 0;
+          pinned = false;
         }
         void resize(size_t count)
         {
           if (count == n && ptr) return;
           release();
+          if (!count) return;
+          const size_t bytes = count * sizeof(T);
+          // OPG_NO_PINNED=1 forces the fallback (to test it).
+          static const bool no_pinned = std::getenv("OPG_NO_PINNED") != nullptr;
+          if (!no_pinned && cudaMallocHost(&ptr, bytes) == cudaSuccess) {
+            pinned = true;
+          } else {
+            cudaGetLastError();  // allocation errors are not sticky; clear it
+            ptr = nullptr;
+            constexpr size_t align = 256;
+            ptr = static_cast<T*>(std::aligned_alloc(align, (bytes + align - 1) / align * align));
+            if (!ptr) throw std::runtime_error("opg: cannot allocate host staging buffer");
+          }
           n = count;
-          if (count) OPG_CUDA(cudaMallocHost(&ptr, count * sizeof(T)));
         }
     };
 
