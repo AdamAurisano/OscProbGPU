@@ -176,7 +176,11 @@ On pre-Ampere GPUs with old drivers (no PTX JIT), set
   one path walker serves both models, switched at run time, so the kernels are
   compiled once.
 * **Multi-GPU.** cos-zenith rows (or bins) are dealt round-robin across devices
-  and gathered with strided copies into a pinned buffer.
+  and gathered with strided copies into a pinned buffer. When the system cannot
+  lock that much host memory (the full gradient of a large grid needs
+  2·npar·N²·nC·nE values: ~8.6 GB for LIV on 1000x1000), host buffers fall back
+  to ordinary pageable memory: slower copies instead of an abort
+  (`OPG_NO_PINNED=1` forces the fallback, for testing).
 
 Result layouts are structure-of-arrays:
 `probs[nubar][a][b][iC][iE]`, `binned[nubar][a][b][iCbin][iEbin]`,
