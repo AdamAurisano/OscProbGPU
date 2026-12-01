@@ -264,7 +264,8 @@ p.wait(); A = out.get()
 ### Analytic averages (fixed paths)
 
 `avg_path_analytic()` and `avg_path_analytic_grad()` (Fast, NSI, NUNM, Sterile of any N,
-SNSI, LIV with aT⁽³⁾ only, SiderealLIV with aT only; `include/opg/avg/analytic.h`) average P(a → b) over bins of E or L/E for a
+SNSI, LIV with aT⁽³⁾ only, SiderealLIV with aT only; `include/opg/avg/analytic.h`; Decay
+through `include/opg/avg/analytic_general.h`, see below) average P(a → b) over bins of E or L/E for a
 fixed path without resolving the oscillations, after OscProb's
 `PMNS_Maltoni` (arXiv:2308.00037). To first order in u = 1/E around a
 sub-bin centre, S(u₀ + δ) = S(u₀) exp(−iKδ) with K = Σ_seg T† ∫₀^L e^{iHs} (dH/du)
@@ -301,17 +302,34 @@ prop.avg_path_analytic_grad(E_edges, fd, /*nubar=*/false, P, dP,
   evaluated per segment, with its derivatives (model parameters and the
   Earth `zoa_<t>`/`rho_<t>`). LIV's aT⁽³⁾ and SiderealLIV's aT terms are
   E-independent and go into V. The other LIV terms grow as E^(d−3) (cT⁽⁴⁾,
-  aT⁽⁵⁾, …, cT⁽⁸⁾; SiderealLIV's cT as E) and are not affine in 1/E: a point
-  with any of them nonzero, or a gradient selection that differentiates one
-  of them (LIV's default selection includes cT⁽⁴⁾), is refused with
-  `std::invalid_argument` (Python: `ValueError`) asking for the
-  Gauss–Legendre averages (`avg_path`); batches refuse the call if any point
-  does. (A phase of a zero coefficient may be selected: its derivative is
-  exactly zero.) SiderealLIV uses the direction and sidereal time of the
+  aT⁽⁵⁾, …, cT⁽⁸⁾; SiderealLIV's cT as E); see the next item. SiderealLIV
+  uses the direction and sidereal time of the
   prepared parameters (`SetNeutrinoDirection`, `SetTimeHours`), as its fixed
   paths do; in C++ batches each point carries its own (they are part of
   `Params`); Python batch points set coefficients by name and take the
   direction and time from the propagator.
+* LIV terms that grow with E (dimension d ≥ 4, SiderealLIV cT) make H not
+  affine in 1/E. They enter through A = dH/du taken at each sub-bin, so the
+  expansion is second order in the sub-bin width, **also in vacuum** (no
+  longer exact there). The caller bounds them in
+  `AnalyticAvgOptions::growth` (eV at 1 GeV for the terms ∝ Eⁿ, n = 1…5,
+  i.e. d = n + 3: e.g. `growth[0]` ≥ Σ |cT⁽⁴⁾| · 4/3 · 10⁹ over the matrix
+  elements; SiderealLIV cT: n = 1, times its direction factors ≤ 2), and the
+  width rule adds (0.005 + n(n+1)/12) gₙ Eⁿ L at the highest energy of each
+  bin, so sub-bins narrow with E and never depend on the parameters. A
+  point (or a gradient selection, e.g. LIV's default with cT⁽⁴⁾, even at
+  zero) that uses a power without a bound is refused with
+  `std::invalid_argument` (Python: `ValueError`), unless `nsub` > 0; batches
+  check every point. (A phase of a zero coefficient may be selected without
+  a bound: its derivative is exactly zero.) Test cases (61 log bins
+  0.5–120 GeV, the three paths below, all LIV dimensions 3–8 at once with
+  cT⁽⁴⁾ ~ 10⁻²² and bounds ≈ the coefficient sums; SiderealLIV cT ~ 10⁻²³):
+  0.1–1.1 × tol against converged GL, linear in tol (1e-6 and 1e-8), in
+  matter and vacuum. Large coefficients cost sub-bins: ~10⁴ for those 60
+  bins at tol 1e-6 (cT⁽⁴⁾ E ~ 100 V at 120 GeV). Gradients (every d,
+  phases, a zero coefficient, mixing) agree with long-double finite
+  differences to ≤ 7e-8 relative; the fused one-segment path, cells, rows
+  and batches work as for aT⁽³⁾ (batches bit-identical to single calls).
 * The width rule below counts only the matter potential. E-independent LIV
   terms act like a potential in vacuum too, and SNSI's mass term changes
   between segments of different density; set `extra_potential` (eV, added to
@@ -326,14 +344,37 @@ prop.avg_path_analytic_grad(E_edges, fd, /*nubar=*/false, P, dP,
   the default rule ≤ 2e-6, three segments 1.2e-4, ≤ 1e-6 with
   `extra_potential` = 3·10⁻¹¹ eV. Gradients agree with long-double finite
   differences to ≤ 5e-8 relative (Earth parameters ≤ 1e-12).
+  Large density contrasts between segments also exceed the rule, for every
+  model: on a core-crossing path of three segments (3500 km at 4.5, 4500 km at
+  11, 3500 km at 4.5 g/cm³; 0.5–10 GeV) Fast and Decay both reach ~2e-5 at the
+  default tol, decreasing in proportion to tol (2e-7 at tol 1e-8).
+* Decay: H = (Hms − i·Hd)/2E + V is not hermitian, so it takes a separate
+  path (`analytic_general.h`, host only for now): K = Σ_seg T⁻¹ K_seg T is
+  diagonalised as W diag(μ) W⁻¹ with complex μ, and pairs are averaged with
+  F(μₙ − μₘ*) = j₀(zh) − iβ j₁(zh) of complex argument. Hms and Hd share the
+  mixing matrix, so it stays exact in vacuum. On paths of several segments
+  T⁻¹ amplifies decayed states by κ = max cond(T); beyond κ ~ 10² the
+  exponential form itself loses accuracy, so such sub-bins (and any whose
+  eigensystem is too ill-conditioned, e.g. at an exceptional point) are
+  averaged instead by Gauss–Legendre quadrature of the exact probabilities
+  (`AnalyticAvgOptions::max_amplification`, default 100). The switch moves
+  bin averages by less than tol (4e-7 at α₃ = 2·10⁻⁴ eV² on the core path
+  above); one-segment paths never need it, and realistic decay rates keep
+  κ small. At α = 0 it reproduces Fast's averages to 4e-15. DUNE FD
+  (1297 km, 0.5–10 GeV, α₃ up to 8·10⁻⁴ eV²): ≤ 7e-7 at the default tol;
+  vacuum with the 1/E measure: 2e-14. Gradients (model parameters and
+  Earth `zoa_<t>`/`rho_<t>`, both routes) agree with long-double finite
+  differences to ≤ 3e-8 relative. Batch handles work on the host.
 * Measures: uniform in E (`Linear`, the default as for `avg_path`), log E or
   1/E (`InvE`, uniform in L/E); the measure's weight enters each sub-bin
   exactly to first order.
 * `AnalyticAvgOptions`: `tol` (default 1e-6; sub-bin width
   r = √(tol / (0.005 Σ V L)), V the matter potential at Z/A = 1 plus
   `extra_potential` (default 0), capped at `max_width` = 0.1; the observed
-  error is ≈ 0.5–1 × tol and the cost grows as 1/√tol), `nsub` (fixed
-  sub-bins uniform in 1/E instead), `threads` (OpenMP).
+  error is ≈ 0.5–1 × tol and the cost grows as 1/√tol), `growth` (bounds
+  on terms ∝ Eⁿ, see above; Python: assign the whole list), `nsub` (fixed
+  sub-bins uniform in 1/E instead), `threads` (OpenMP),
+  `max_amplification` (Decay, see above).
   `avg_path_analytic_subbins()` takes explicit sub-bins (e.g. OscProb's).
 * Pairs whose phase sweeps more than 10⁶ rad across a sub-bin fade out
   smoothly (C² in log of the sweep) and are dropped beyond 10⁷ rad (their

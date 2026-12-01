@@ -364,12 +364,50 @@ optional core Z/A), `opg_bench` modes `grad_binned` and `grad_points`, README.
   single calls <= 4e-16. GTX 1650 Ti CUDA build (nvcc 13,
   sm_75, other builds running): engine library 2536 -> 2746 s (+8%); one-
   model engines 42-53 -> 138-148 s each for SNSI, LIV, SiderealLIV.
-  Not done: d >= 4 / cT terms (would need A(u0) per sub-bin and new error
-  control; their derivatives at zero could be had by treating E^(d-3) as a
-  weight linearised per sub-bin, as the measures are), per-point direction
+  Not done: d >= 4 / cT terms (done 2026-12-01, see below), per-point direction
   and time in Python batches, an automatic width rule for the new terms.
   Decay (non-hermitian), Deco/OQS (density matrices, Gamma E^n): hard, a new
   method.
+* Done (2026-11-30, host): analytic averages for Decay
+  (`avg/analytic_general.h`, trait `Model::analytic_general`, dispatched
+  from `analytic::average`; the hermitian code is unchanged). H = A u + V
+  with A = (Hms - i Hd)/2 normal, so exact in vacuum. K = sum T^-1 K_seg T
+  (eig3_general of each segment's H), K = W diag(mu) W^-1 with complex mu,
+  pairs averaged with F(mu_n - conj mu_m) = j0(zh) - i beta j1(zh) of complex
+  argument; g and F divided differences directly or by 6-node GL of the
+  derivative (|dz| scale <= 0.1). Gradients: non-hermitian Daleckii-Krein
+  through both eigensystems (dT^-1 = -T^-1 dT T^-1). Guard: on paths of
+  several segments T^-1 amplifies decayed states by kappa = max cond(T); the
+  exponential form fails beyond kappa ~ 1e2-1e3 (prototype: errors at
+  baseline below 1e2, 1e-2 at 1e4, meaningless beyond 1e7, whatever the
+  eigensolver), so sub-bins with kappa > `max_amplification` (100) or a
+  failed eig3_general (exceptional points) take Gauss-Legendre quadrature
+  of the exact P (evolve_path / evolve_path_grad; 12 + 2 h L ||A||_F nodes).
+  The switch is a jump of ~1e-9 in a bin average (finite differences see
+  it; tests check FD with the switch off and the jump < tol). Single-
+  segment exceptional point (DUNE, alpha3 = 7.67e-4, 11.96 GeV): plain
+  second order. Tests: Fast at alpha = 0 (4e-15), DUNE FD <= 7e-7, vacuum
+  (1/E measure) 2e-14, core-crossing three segments as Fast, fallback vs
+  brute 1e-15, gradients <= 3e-8 (both routes, Earth parameters).
+  Not done: a device kernel (CUDA backends compute Decay averages on the
+  host; batch handles stay on the host), cells for one segment.
+  Found on the way, all models: the width rule underestimates on paths with
+  large density contrasts (core crossing: ~20 tol, linear in tol).
+* Done (2026-12-01): analytic averages for LIV d >= 4 and SiderealLIV cT (CPU,
+  GPU, batches). Trait `Model::analytic_energy_vacuum`: A = dH/du at each
+  sub-bin from `Model::analytic_vacuum_at(P, E, nubar, seg, A)`, through the
+  same per-segment hooks as SNSI (`has_local_vacuum`: subbin, subbin_grad,
+  fused_state, chunk_dA), so the device kernels and batches need no change;
+  dA for the coefficients comes from the dual prepared state. Not exact in
+  vacuum any more (second order in the sub-bin width; accepted by Adam). New
+  option `growth[5]` (bounds in eV at 1 GeV on terms ~ E^n) enters the width
+  rule per bin at its highest energy, (0.005 + n(n+1)/12) g_n E^n L (the
+  curvature term n(n+1)/24 counted twice after measurement: 1.4 tol -> 1.1);
+  cells use the binning's highest energy. Replaces the refusals
+  (`analytic_restricted`/`analytic_unsupported` removed from LIV and
+  SiderealLIV): a point or gradient direction using a power without a bound
+  throws, unless nsub > 0. Errors 0.1-1.1 tol, linear in tol; gradients
+  <= 7e-8 vs long-double FD.
 * Possible: host preparation of batches (~5-10 us per point: dual-number
   prepared states and dA per parameter) on the device.
 * Done (2026-10-28, for PISCES): batched fixed-node GL,
