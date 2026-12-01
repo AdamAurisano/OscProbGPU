@@ -1,6 +1,7 @@
 // Analytic bin averages (avg/analytic.h) on the GPU backend: agreement with
 // the host computation, single and multi-GPU.
 
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -489,11 +490,11 @@ namespace {
   template <class Model>
   void check_new_model(int dev, const std::vector<typename Model::Params>& pts,
                        const std::vector<std::string>& names, double extra,
-                       const std::string& label)
+                       const std::string& label, std::array<double, 5> growth = {})
   {
     opg::Propagator<Model> gpu(opg::PremModel(), {dev}), cpu;
     std::vector<bool>      grp;  // LIV coefficients: aT3_*, aX_* ...
-    for (const auto& nm : names) grp.push_back(nm[0] == 'a');
+    for (const auto& nm : names) grp.push_back(nm[0] == 'a' || nm[0] == 'c');
     gpu.set_gradient_params(names);
     cpu.set_gradient_params(names);
     std::vector<double> fe, ne;
@@ -510,6 +511,7 @@ namespace {
       opg::AnalyticAvgOptions o, h;
       o.cells = isnd;
       o.extra_potential = extra;
+      o.growth          = growth;
       h      = o;
       h.host = true;
       for (int nubar = 0; nubar < 2; nubar++) {
@@ -581,6 +583,19 @@ namespace {
     }
   }
 } // namespace
+
+TEST_CASE("GPU analytic averages of LIV (d >= 4) and SiderealLIV (cT)")
+{
+  const int dev = devs("OPG_TEST_DEVICES", "0").front();
+  check_new_model<opg::LIV<>>(dev, {variants::liv(), variants::liv_phases()},
+                              {"th23", "dm31", "aT3_emu", "cT4_mumu", "ph_cT4_mutau",
+                               "aT5_mutau", "cT6_tautau", "cT8_mutau", "zoa_0", "rho_0"},
+                              4e-12, "LIV d>=4", {2e-13, 1e-15, 3e-17, 1e-19, 1e-21});
+  check_new_model<opg::SiderealLIV<>>(dev, {variants::sidereal_fixed(), variants::sidereal()},
+                                      {"th23", "dm31", "aX_emu", "cXX_ee", "cYZ_mutau",
+                                       "cXY_mumu", "zoa_0", "rho_0"},
+                                      1.2e-12, "SiderealLIV cT", {4.2e-13, 0, 0, 0, 0});
+}
 
 TEST_CASE("GPU analytic averages of SNSI, LIV (aT3) and SiderealLIV (aT)")
 {

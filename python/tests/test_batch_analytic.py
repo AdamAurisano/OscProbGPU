@@ -119,9 +119,9 @@ def test_batch_point_arguments(devices):
 
 def test_analytic_models():
     for cls in (opg.Fast, opg.NSI, opg.NUNM, opg.Sterile, opg.Sterile5, opg.Sterile6,
-                opg.SNSI, opg.LIV, opg.SiderealLIV):
+                opg.SNSI, opg.LIV, opg.SiderealLIV, opg.Decay):
         assert hasattr(cls, "avg_path_analytic") and hasattr(cls, "analytic_batch")
-    for cls in (opg.Decay, opg.Deco, opg.OQS):
+    for cls in (opg.Deco, opg.OQS):
         assert not hasattr(cls, "avg_path_analytic")
 
 
@@ -445,25 +445,84 @@ def test_analytic_snsi_liv(devices, path, make):
     assert np.all(np.abs(g - ref) <= 1e-12 * sc)
 
 
-def test_analytic_liv_refusals(devices):
-    """Terms growing with E (LIV d >= 4, SiderealLIV cT) are refused, also as
-    gradient parameters; the GL averages still work."""
+def test_analytic_liv_growth(devices):
+    """Terms growing with E (LIV d >= 4, SiderealLIV cT) need a bound in
+    options.growth (also as gradient parameters); with it the averages match
+    GL and the gradients central differences."""
     E = np.geomspace(0.5, 10, 6)
-    p, _, _ = _liv(devices)
-    p.set_cT(1, 1, 4, 1e-30)
-    with pytest.raises(ValueError, match="Gauss-Legendre"):
+    p, _, extra = _liv(devices)
+    p.set_cT(1, 1, 4, 3e-23)
+    p.set_aT(0, 2, 5, 2e-25, 0.4)
+    with pytest.raises(ValueError, match="growth"):
         p.avg_path_analytic(E, FD)
     assert p.avg_path(E, 4, FD, False).shape == (3, 3, 5)
-    p.set_cT(1, 1, 4, 0.0)
-    p.avg_path_analytic(E, FD)
+    o = opg.AnalyticAvgOptions()
+    o.extra_potential = extra
+    o.growth = [4e-14, 2e-16, 0, 0, 0]
+    assert list(o.growth) == [4e-14, 2e-16, 0, 0, 0]
+    A = p.avg_path_analytic(E, FD, measure="invE", options=o)
+    G = p.avg_path(E, 400, FD, False, "invE")
+    assert np.abs(A - G).max() < 2e-6
     if opg.LIV.has_gradients:
-        p.set_gradient_params(["th23", "cT4_mumu"])
+        p.set_gradient_params(["th23", "cT4_mumu", "aT5_etau"])
         with pytest.raises(ValueError):
             p.avg_path_analytic_grad(E, FD)
-        h = p.analytic_batch(E, FD)
-        with pytest.raises(ValueError):
-            p.avg_path_analytic_batch(h, ["aT5_emu"], np.array([[1e-35]]))
+        _, dA = p.avg_path_analytic_grad(E, FD, measure="invE", options=o)
+        h = 3e-28
+        p.set_cT(1, 1, 4, 3e-23 + h)
+        up = p.avg_path_analytic(E, FD, measure="invE", options=o)
+        p.set_cT(1, 1, 4, 3e-23 - h)
+        dn = p.avg_path_analytic(E, FD, measure="invE", options=o)
+        p.set_cT(1, 1, 4, 3e-23)
+        assert np.abs((up - dn) / (2 * h) - dA[1]).max() < 1e-6 * np.abs(dA[1]).max()
+        h = p.analytic_batch(E, FD, measure="invE", options=o)
+        B = p.avg_path_analytic_batch(h, ["aT5_etau"], np.array([[2e-25], [1e-25]]))
+        assert np.abs(B[0] - A).max() < 1e-12
     s, _, _ = _sidereal(devices)
-    s.set_c(0, 1, 0, 2, 1e-30)
+    s.set_c(0, 1, 0, 2, 1e-23)
     with pytest.raises(ValueError):
         s.avg_path_analytic(E, FD)
+    o = opg.AnalyticAvgOptions()
+    o.growth = [4e-14, 0, 0, 0, 0]
+    o.extra_potential = 1.2e-12
+    A = s.avg_path_analytic(E, FD, measure="invE", options=o)
+    assert np.abs(A - s.avg_path(E, 400, FD, False, "invE")).max() < 2e-6
+
+
+@pytest.mark.parametrize("path", [FD, TWO], ids=["one_segment", "two_segments"])
+def test_analytic_decay(devices, path):
+    """Decay (non-hermitian; host computation on any backend): Fast at alpha = 0,
+    converged GL, the quadrature fallback, gradients and host batches."""
+    _need_gradients()
+    E = np.geomspace(0.5, 10, 21)
+    f = set_nominal(opg.Fast(devices=devices))
+    p = set_nominal(opg.Decay(devices=devices))
+    assert np.abs(p.avg_path_analytic(E, path, measure="invE") - f.avg_path_analytic(E, path, measure="invE")).max() < 1e-13
+    p.set_alpha2(2e-5)
+    p.set_alpha3(1e-4)
+    names = ["th13", "dm31", "alpha3"] + (["zoa_0", "rho_1"] if path is TWO else [])
+    p.set_gradient_params(names)
+    A = p.avg_path_analytic(E, path, measure="invE")
+    A2, dA = p.avg_path_analytic_grad(E, path, measure="invE")
+    assert A.shape == (3, 3, 20) and dA.shape == (len(names), 3, 3, 20)
+    assert np.array_equal(A, A2)
+    assert np.all(A.sum(axis=1) < 1 + 1e-12)          # decay: rows sum to <= 1
+    G = p.avg_path(E, 400, path, False, "invE")
+    assert np.abs(A - G).max() < 2e-6
+    o = opg.AnalyticAvgOptions()
+    o.max_amplification = 0                             # every sub-bin by quadrature
+    Q = p.avg_path_analytic(E, path, measure="invE", options=o)
+    assert np.abs(Q - G).max() < 1e-9
+    h = 1e-8
+    p.set_alpha3(1e-4 + h)
+    up = p.avg_path_analytic(E, path, measure="invE")
+    p.set_alpha3(1e-4 - h)
+    dn = p.avg_path_analytic(E, path, measure="invE")
+    p.set_alpha3(1e-4)
+    assert np.abs((up - dn) / (2 * h) - dA[2]).max() < 1e-6 * np.abs(dA[2]).max()
+    hb = p.analytic_batch(E, path, measure="invE")
+    assert not hb.on_device
+    B, dB = p.avg_path_analytic_batch(hb, ["alpha2", "alpha3"],
+                                      np.array([[2e-5, 1e-4], [0.0, 0.0]]), gradient=True)
+    assert np.array_equal(B[0], A) and np.array_equal(dB[0], dA)
+    assert np.abs(B[1] - f.avg_path_analytic(E, path, measure="invE")).max() < 1e-13

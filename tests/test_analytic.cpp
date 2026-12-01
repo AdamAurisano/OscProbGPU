@@ -1,6 +1,7 @@
 // Analytic bin averages (avg/analytic.h, after OscProb's PMNS_Maltoni).
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -287,7 +288,8 @@ namespace antest {
   double check_grad(const typename Model::Params& p, const std::vector<opg::AnalyticSubBin>& sub,
                     size_t nb, const Path<double>& path, bool nubar, double xmax,
                     const char* label, const std::vector<std::string>& sel = {},
-                    const std::function<double(const std::string&)>& step = {})
+                    const std::function<double(const std::string&)>& step = {},
+                    const opg::AnalyticAvgOptions& opt = {})
   {
     using ML = typename LongDouble<Model>::type;
     opg::Propagator<Model> prop;
@@ -295,8 +297,8 @@ namespace antest {
     if (sel.empty()) prop.set_gradient_params();
     else prop.set_gradient_params(sel);
     std::vector<double> P, dP;
-    prop.avg_path_analytic_subbins_grad(sub, nb, path, nubar, P, dP);
-    CHECK(prop.avg_path_analytic_subbins(sub, nb, path, nubar) == P);
+    prop.avg_path_analytic_subbins_grad(sub, nb, path, nubar, P, dP, opt);
+    CHECK(prop.avg_path_analytic_subbins(sub, nb, path, nubar, opt) == P);
 
     Path<long double> pl;
     for (auto& s : path) pl.push_back({s.length, s.density, s.zoa, s.layer});
@@ -316,7 +318,7 @@ namespace antest {
         ML::template param_ref<long double>(q, idx) = v + s * h;
         std::vector<long double> o;
         opg::analytic::average<ML>(ML::template prepare_generic<long double>(q), nullptr, 0,
-                                   sub, nb, pl, nubar, opg::AnalyticAvgOptions{}, o, nullptr);
+                                   sub, nb, pl, nubar, opt, o, nullptr);
         return o;
       };
       auto   a = ev(-2), b = ev(-1), c = ev(1), d = ev(2);
@@ -971,6 +973,92 @@ TEST_CASE("Analytic averages of SNSI, LIV (aT3) and SiderealLIV (aT): brute-forc
   }
 }
 
+// LIV d >= 4 and SiderealLIV cT: A = dH/du per sub-bin, second order in the
+// sub-bin width (also in vacuum), widths from AnalyticAvgOptions::growth
+// (bounds ~ the coefficients' sums here; observed 0.1-1.1 tol).
+TEST_CASE("Analytic averages of LIV (d >= 4) and SiderealLIV (cT): brute-force GL")
+{
+  std::vector<double> fe;
+  for (int i = 0; i <= 60; i++) fe.push_back(0.5 * std::pow(120.0, i / 60.0));
+  std::vector<double> lo, hi;
+  e_to_u(fe, lo, hi);
+  const Path<double> one{{1300, 2.848, 0.5, 0}};
+  const Path<double> three{{1000, 2, 0.5, 0}, {1000, 4.5, 0.47, 1}, {1000, 2, 0.5, 0}};
+  const Path<double> vac{{1300, 0, 0.5, 0}};
+  auto run = [&](auto& prop, const std::string& label, std::array<double, 5> g, double extra) {
+    for (double tol : {1e-6, 1e-8})
+      for (const auto* path : {&one, &three, &vac})
+        for (int nubar = 0; nubar < 2; nubar++) {
+          opg::AnalyticAvgOptions opt;
+          opt.tol             = tol;
+          opt.growth          = g;
+          opt.extra_potential = extra;
+          const auto sub = std::decay_t<decltype(prop)>::analytic_subbins(
+              fe, *path, EMeasure::InvE, BinVar::E, opt);
+          auto   a = prop.avg_path_analytic(fe, *path, nubar, EMeasure::InvE, BinVar::E, opt);
+          double d = max_abs_diff(a, brute(prop, lo, hi, *path, nubar, EMeasure::InvE, 6.0));
+          MESSAGE(label << " " << path->size() << " seg rho " << (*path)[0].density << " nubar "
+                        << nubar << " tol " << tol << ": err " << d << " (" << d / tol
+                        << " tol), sub-bins " << sub.size());
+          CHECK(d < 2 * tol);
+          if (tol < 1e-7) break;  // the tighter tol (cost x10): neutrinos only
+        }
+  };
+  {
+    opg::Propagator<LIV> prop;
+    prop.set_params(variants::liv());
+    run(prop, "LIV", {2e-13, 1e-15, 2e-17, 1e-19, 1e-21}, 4e-12);
+    prop.set_params(variants::liv_phases());
+    run(prop, "LIV phases", {1.9e-13, 0, 3e-17, 0, 0}, 3e-12);
+  }
+  {
+    opg::Propagator<SiderealLIV> prop;
+    prop.set_params(variants::sidereal_fixed());
+    run(prop, "SiderealLIV fixed", {4.2e-13, 0, 0, 0, 0}, 1.2e-12);
+  }
+}
+
+TEST_CASE("Analytic average gradients of LIV (d >= 4) and SiderealLIV (cT)")
+{
+  std::vector<double> fe;
+  for (int i = 0; i <= 20; i++) fe.push_back(0.5 * std::pow(40.0, i / 20.0));
+  const Path<double> one{{1300, 2.848, 0.5, 0}};
+  const Path<double> three{{1000, 2, 0.5, 0}, {1000, 4.5, 0.47, 1}, {1000, 2, 0.5, 0}};
+  // steps: a phase change ~1e-3 at 20 GeV over 1300 km for the terms ~ E^n
+  auto step = [](const std::string& n) {
+    if (n.rfind("ph_", 0) == 0) return 0.0;
+    if (n[0] == 'c' && n[1] != 'T') return 7.5e-27;  // SiderealLIV cXX.. (n = 1)
+    if (n.size() > 2 && (n.rfind("aT", 0) == 0 || n.rfind("cT", 0) == 0))
+      return 1.5e-25 / std::pow(20.0, n[2] - '3');
+    return n[0] == 'a' ? 1e-24 : 0.0;
+  };
+  const std::vector<std::string> ln{"th23", "dm31", "aT3_emu", "cT4_mumu", "cT4_etau",
+                                    "ph_cT4_etau", "cT4_ee", "aT5_mutau", "cT6_tautau",
+                                    "aT7_emu", "cT8_mutau"};
+  const std::vector<std::string> lp{"th13", "cT4_mutau", "ph_cT4_mutau", "cT4_ee",
+                                    "cT6_emu", "ph_cT6_emu", "aT5_ee"};
+  const std::vector<std::string> sn{"th13",      "dm31",      "aY_emu",     "cXX_ee",
+                                    "cYY_emu",   "cXY_mumu",  "cYZ_mutau", "cXZ_tautau",
+                                    "cXX_etau"};
+  for (const auto* path : {&one, &three}) {
+    const double xmax = (path->size() == 1 ? 1300 : 3000) / 0.5;
+    for (auto m : {EMeasure::Linear, EMeasure::InvE}) {
+      const size_t nb = fe.size() - 1;
+      for (int nubar = 0; nubar < 2; nubar++) {
+        opg::AnalyticAvgOptions o;
+        o.growth   = {2e-13, 1e-15, 3e-17, 1e-19, 1e-21};
+        auto sub   = opg::Propagator<LIV>::analytic_subbins(fe, *path, m, BinVar::E, o);
+        CHECK(check_grad<LIV>(variants::liv(), sub, nb, *path, nubar, xmax, "LIV d>=4", ln, step,
+                              o) < 1e-6);
+        CHECK(check_grad<LIV>(variants::liv_phases(), sub, nb, *path, nubar, xmax,
+                              "LIV d>=4 phases", lp, step, o) < 1e-6);
+        CHECK(check_grad<SiderealLIV>(variants::sidereal(), sub, nb, *path, nubar, xmax,
+                                      "SiderealLIV cT", sn, step, o) < 1e-6);
+      }
+    }
+  }
+}
+
 TEST_CASE("Analytic averages: LIV and SiderealLIV without LIV terms equal Fast")
 {
   std::vector<double> fe;
@@ -995,7 +1083,7 @@ TEST_CASE("Analytic averages: LIV and SiderealLIV without LIV terms equal Fast")
   }
 }
 
-TEST_CASE("Analytic averages refuse LIV terms that grow with E")
+TEST_CASE("Analytic averages need a bound (options.growth) on LIV terms that grow with E")
 {
   const Path<double>        path{{1300, 2.848, 0.5, 0}};
   const std::vector<double> E{0.5, 1.0, 2.0, 5.0};
@@ -1010,6 +1098,15 @@ TEST_CASE("Analytic averages refuse LIV terms that grow with E")
       prop.set_params(p);
       CHECK_THROWS_AS(prop.avg_path_analytic(E, path, false), std::invalid_argument);
       CHECK(prop.avg_path(E, 4, path, false).size() == 9 * 3);  // GL still works
+      opg::AnalyticAvgOptions o;  // a bound for the wrong power is not enough
+      o.growth[k == 0 ? 1 : 0] = 1e-13;
+      CHECK_THROWS_AS(prop.avg_path_analytic(E, path, false, EMeasure::Linear, BinVar::E, o),
+                      std::invalid_argument);
+      o.growth[k == 0 ? 0 : 1] = 1e-13;
+      CHECK_NOTHROW(prop.avg_path_analytic(E, path, false, EMeasure::Linear, BinVar::E, o));
+      opg::AnalyticAvgOptions ns;  // or fixed sub-bins
+      ns.nsub = 50;
+      CHECK_NOTHROW(prop.avg_path_analytic(E, path, false, EMeasure::Linear, BinVar::E, ns));
       // batches: a refused point fails the call (host handle)
       prop.set_params(liv_a3(false));
       auto b = prop.analytic_batch(E, path, false);
@@ -1024,6 +1121,10 @@ TEST_CASE("Analytic averages refuse LIV terms that grow with E")
       prop.set_gradient_params({"th23", n});
       CHECK_THROWS_AS(prop.avg_path_analytic_grad(E, path, false, P, dP),
                       std::invalid_argument);
+      opg::AnalyticAvgOptions o;
+      o.growth = {1e-13, 1e-15, 1e-17, 1e-19, 1e-21};
+      CHECK_NOTHROW(prop.avg_path_analytic_grad(E, path, false, P, dP, EMeasure::Linear,
+                                                BinVar::E, o));
     }
     prop.set_gradient_params();  // the default selection includes cT4
     CHECK_THROWS_AS(prop.avg_path_analytic_grad(E, path, false, P, dP), std::invalid_argument);
@@ -1046,6 +1147,10 @@ TEST_CASE("Analytic averages refuse LIV terms that grow with E")
     std::vector<double> P, dP;
     prop.set_gradient_params({"aX_emu", "cXZ_emu"});
     CHECK_THROWS_AS(prop.avg_path_analytic_grad(E, path, false, P, dP), std::invalid_argument);
+    opg::AnalyticAvgOptions o;
+    o.growth[0] = 1e-13;
+    CHECK_NOTHROW(prop.avg_path_analytic_grad(E, path, false, P, dP, EMeasure::Linear,
+                                              BinVar::E, o));
 #endif
   }
 }
@@ -1099,18 +1204,21 @@ TEST_CASE("Analytic averages of SNSI, LIV, SiderealLIV: fused path, cells, rows,
   for (int i = 0; i <= 60; i++) fe.push_back(0.5 * std::pow(120.0, i / 60.0));
   const Path<double> one{{1300, 2.848, 0.5, 0}}, two{{650, 2.848, 0.5, 0}, {650, 2.848, 0.5, 0}};
   const size_t       nb = fe.size() - 1, n = 9 * nb;
+  std::array<double, 5> growth{};  // AnalyticAvgOptions::growth of the next check
   auto check = [&](auto& prop, const auto& p, const auto& p2, std::vector<std::string> names,
                    const char* label) {
     names.push_back("zoa_0");
     names.push_back("rho_0");
     prop.set_params(p);
     prop.set_gradient_params(names);
+    opg::AnalyticAvgOptions base;
+    base.growth = growth;
     auto sub = std::decay_t<decltype(prop)>::analytic_subbins(fe, one, EMeasure::Linear,
-                                                              BinVar::E);
+                                                              BinVar::E, base);
     for (int nubar = 0; nubar < 2; nubar++) {
       std::vector<double> P1, dP1, P2, dP2;
-      prop.avg_path_analytic_subbins_grad(sub, nb, one, nubar, P1, dP1);
-      prop.avg_path_analytic_subbins_grad(sub, nb, two, nubar, P2, dP2);
+      prop.avg_path_analytic_subbins_grad(sub, nb, one, nubar, P1, dP1, base);
+      prop.avg_path_analytic_subbins_grad(sub, nb, two, nubar, P2, dP2, base);
       double sg = 1;
       for (double x : dP2) sg = std::max(sg, std::fabs(x));
       MESSAGE(label << " nubar " << nubar << ", " << names.size()
@@ -1119,7 +1227,7 @@ TEST_CASE("Analytic averages of SNSI, LIV, SiderealLIV: fused path, cells, rows,
       CHECK(max_abs_diff(P1, P2) < 1e-11);
       CHECK(max_abs_diff(dP1, dP2) / sg < 1e-10);
 
-      opg::AnalyticAvgOptions r;  // rows = {e, mu}
+      opg::AnalyticAvgOptions r = base;  // rows = {e, mu}
       r.rows = 3;
       for (const auto* path : {&one, &two}) {
         std::vector<double> Pr, dPr;
@@ -1140,8 +1248,8 @@ TEST_CASE("Analytic averages of SNSI, LIV, SiderealLIV: fused path, cells, rows,
       // batch handles (host backend): bit-identical to single calls, also
       // with cells; weighted gradients
       for (int o = 0; o < 2; o++) {
-        opg::AnalyticAvgOptions opt;
-        opt.cells = o == 1;
+        opg::AnalyticAvgOptions opt = base;
+        opt.cells                   = o == 1;
         std::vector<double> Ps, dPs, Qs, dQs;
         prop.set_params(p);
         prop.avg_path_analytic_grad(fe, one, nubar, Ps, dPs, EMeasure::Linear, BinVar::E, opt);
@@ -1187,6 +1295,193 @@ TEST_CASE("Analytic averages of SNSI, LIV, SiderealLIV: fused path, cells, rows,
     p2.SetNeutrinoDirection(100, 20);
     p2.SetTimeHours(13.5);
     check(prop, sidereal_a(true), p2, sidereal_names(), "SiderealLIV");
+    // with the cT terms (A per sub-bin)
+    SiderealLIV::Params q2 = variants::sidereal();
+    q2.SetNeutrinoDirection(100, 20);
+    q2.SetTimeHours(13.5);
+    std::vector<std::string> names = sidereal_names();
+    for (const char* c : {"cXX_ee", "cYZ_mutau"}) names.push_back(c);
+    growth = {4.2e-13, 0, 0, 0, 0};
+    check(prop, variants::sidereal_fixed(), q2, names, "SiderealLIV cT");
+  }
+  {
+    opg::Propagator<LIV> prop;
+    growth = {2e-13, 1e-15, 3e-17, 1e-19, 1e-21};
+    check(prop, variants::liv(), variants::liv_phases(),
+          {"th23", "dm31", "aT3_emu", "cT4_mumu", "ph_cT4_mutau", "aT5_mutau", "cT6_tautau",
+           "cT8_mutau"},
+          "LIV d>=4");
+  }
+}
+#endif
+
+//.............................................................................
+// Decay: the non-hermitian path (avg/analytic_general.h).
+
+TEST_CASE("Analytic averages of Decay: Fast at alpha = 0, brute-force GL, vacuum, fallback")
+{
+  using Decay = opg::Decay<double>;
+  static_assert(opg::has_analytic_general<Decay>::value, "Decay takes the general path");
+  std::vector<double> e;
+  for (int i = 0; i <= 30; i++) e.push_back(0.5 * std::pow(20.0, i / 30.0));
+  std::vector<double> lo, hi;
+  e_to_u(e, lo, hi);
+  const Path<double> dune{{1297, 2.85, 0.5, 0}};
+  const Path<double> core{{3500, 4.5, 0.5, 0}, {4500, 11.0, 0.47, 1}, {3500, 4.5, 0.5, 0}};
+
+  // alpha = 0: Fast's averages (different eigensolvers, same expansion)
+  {
+    Decay::Params pd;
+    pd.mix = variants::nominal_mix<3>();
+    Fast::Params pf;
+    pf.mix = variants::nominal_mix<3>();
+    opg::Propagator<Decay> d;
+    opg::Propagator<Fast>  f;
+    d.set_params(pd);
+    f.set_params(pf);
+    for (const auto* path : {&dune, &core})
+      for (int nubar = 0; nubar < 2; nubar++)
+        CHECK(max_abs_diff(d.avg_path_analytic(e, *path, nubar), f.avg_path_analytic(e, *path, nubar)) < 1e-13);
+  }
+
+  opg::Propagator<Decay> prop;
+  opg::Propagator<Fast>  fast;
+  Fast::Params           pf;
+  pf.mix = variants::nominal_mix<3>();
+  fast.set_params(pf);
+  for (int v = 0; v < 3; v++) {
+    Decay::Params p = v == 0 ? variants::decay() : variants::decay_both();
+    if (v == 2) p.SetAlpha3(8e-4);  // strong: the exponential form fails on `core` at low E
+    prop.set_params(p);
+    for (int nubar = 0; nubar < 2; nubar++) {
+      // one segment (DUNE FD): ~ tol
+      auto a = prop.avg_path_analytic(e, dune, nubar);
+      auto r = brute(prop, lo, hi, dune, nubar, EMeasure::Linear, 2.6e-3);
+      const double edune = max_abs_diff(a, r);
+      // three segments, core-crossing: as Fast on the same path (the width rule
+      // underestimates there for every model), and converging with tol
+      opg::AnalyticAvgOptions t8;
+      t8.tol = 1e-8;
+      a = prop.avg_path_analytic(e, core, nubar, EMeasure::Linear, BinVar::E, t8);
+      r = brute(prop, lo, hi, core, nubar, EMeasure::Linear, 2.6e-3);
+      const double ecore = max_abs_diff(a, r);
+      const double efast = max_abs_diff(fast.avg_path_analytic(e, core, nubar, EMeasure::Linear, BinVar::E, t8),
+                                        brute(fast, lo, hi, core, nubar, EMeasure::Linear, 2.6e-3));
+      // forced quadrature fallback
+      opg::AnalyticAvgOptions q = t8;
+      q.max_amplification = 0;
+      const double equad = max_abs_diff(prop.avg_path_analytic(e, core, nubar, EMeasure::Linear, BinVar::E, q), r);
+      MESSAGE("Decay variant " << v << " nubar " << nubar << ": DUNE " << edune << ", core " << ecore
+                               << " (Fast " << efast << "), quadrature " << equad);
+      CHECK(edune < 2e-6);
+      CHECK(ecore < 1e-6);
+      CHECK(ecore < 3 * efast + 1e-8);
+      CHECK(equad < ecore + 1e-8);
+    }
+  }
+
+  // Vacuum, L/E bins with the 1/E measure: exact
+  {
+    prop.set_params(variants::decay_both());
+    const Path<double>  vac{{810, 0.0, 0.5, 0}};
+    std::vector<double> le, vlo, vhi;
+    for (int i = 0; i <= 40; i++) le.push_back(50 * std::pow(100.0, i / 40.0));  // km/GeV
+    for (int i = 0; i < 40; i++) { vlo.push_back(le[i] / 810); vhi.push_back(le[i + 1] / 810); }
+    for (int nubar = 0; nubar < 2; nubar++) {
+      const double err = max_abs_diff(prop.avg_path_analytic(le, vac, nubar, EMeasure::InvE, BinVar::LoE),
+                                      brute(prop, vlo, vhi, vac, nubar, EMeasure::InvE, 2.6e-3));
+      MESSAGE("Decay vacuum nubar " << nubar << ": " << err);
+      CHECK(err < 1e-12);
+    }
+  }
+}
+
+#ifndef OPG_DISABLE_GRADIENTS
+TEST_CASE("Analytic average gradients of Decay (eigen route, fallback, Earth parameters)")
+{
+  using Decay = opg::Decay<double>;
+  using ML    = opg::Decay<long double>;
+  std::vector<double> e;
+  for (int i = 0; i <= 12; i++) e.push_back(0.5 * std::pow(20.0, i / 12.0));
+  const Path<double> dune{{1297, 2.85, 0.5, 0}};
+  const Path<double> core{{3500, 4.5, 0.5, 0}, {4500, 11.0, 0.47, 1}, {3500, 4.5, 0.5, 0}};
+  auto sd = opg::Propagator<Decay>::analytic_subbins(e, dune, EMeasure::Linear, BinVar::E);
+  auto sc = opg::Propagator<Decay>::analytic_subbins(e, core, EMeasure::Linear, BinVar::E);
+  // alpha >= 0: steps well below alpha (the default 1e-3 would make it negative).
+  // On `core` some sub-bins sit near the switch to the quadrature fallback
+  // (kappa ~ max_amplification): a step across it changes the value by ~1e-9,
+  // which finite differences see; the switch is disabled here (both routes
+  // are checked separately below).
+  const auto astep = [](const std::string& n) { return n.rfind("alpha", 0) == 0 ? 1e-7 : 0.0; };
+  opg::AnalyticAvgOptions noswitch;
+  noswitch.max_amplification = 1e300;
+  for (int v = 0; v < 2; v++) {
+    const Decay::Params p = v == 0 ? variants::decay() : variants::decay_both();
+    for (int nubar = 0; nubar < 2; nubar++) {
+      CHECK(check_grad<Decay>(p, sd, e.size() - 1, dune, nubar, 1297 / 0.5, "Decay DUNE", {}, astep) < 1e-6);
+      CHECK(check_grad<Decay>(p, sc, e.size() - 1, core, nubar, 11500 / 0.5, "Decay core", {}, astep,
+                              noswitch) < 1e-6);
+      // the switch itself moves bin averages by far less than tol
+      opg::Propagator<Decay> pr;
+      pr.set_params(p);
+      const double jump = max_abs_diff(pr.avg_path_analytic_subbins(sc, e.size() - 1, core, nubar),
+                                       pr.avg_path_analytic_subbins(sc, e.size() - 1, core, nubar, noswitch));
+      MESSAGE("Decay core variant " << v << " nubar " << nubar << ": fallback vs eigen route " << jump);
+      CHECK(jump < 1e-6);
+    }
+  }
+
+  // Quadrature fallback (forced) and Earth parameters, against long-double
+  // central differences of the same computation.
+  opg::Propagator<Decay> prop;
+  Decay::Params          p = variants::decay_both();
+  prop.set_params(p);
+  const std::vector<std::string> sel{"th13", "dm31", "alpha3", "rho_0", "zoa_1", "rho_1"};
+  prop.set_gradient_params(sel);
+  const size_t nb = e.size() - 1, n = 9 * nb;
+  Path<long double> pl;
+  for (auto& g : core) pl.push_back({g.length, g.density, g.zoa, g.layer});
+  for (double amp : {100.0, 0.0}) {
+    opg::AnalyticAvgOptions o;
+    o.max_amplification = amp;
+    std::vector<double> P, dP;
+    prop.avg_path_analytic_subbins_grad(sc, nb, core, false, P, dP, o);
+    CHECK(prop.avg_path_analytic_subbins(sc, nb, core, false, o) == P);
+    const auto all = ML::param_names();
+    for (size_t q = 0; q < sel.size(); q++) {
+      const bool        earth = sel[q].rfind("rho_", 0) == 0 || sel[q].rfind("zoa_", 0) == 0;
+      const long double h     = sel[q] == "dm31" ? 1e-7L : sel[q] == "alpha3" ? 1e-7L : 1e-4L;
+      auto ev = [&](int s) {
+        auto base = ML::cast<long double>(p);
+        auto path = pl;
+        if (!earth) {
+          const int idx = int(std::find(all.begin(), all.end(), sel[q]) - all.begin());
+          ML::param_ref<long double>(base, idx) += s * h;
+        }
+        else {
+          const int layer = sel[q].back() - '0';
+          for (auto& g : path)
+            if (g.layer == layer) {
+              if (sel[q][0] == 'r') g.density *= 1 + s * h;
+              else g.zoa += s * h;
+            }
+        }
+        std::vector<long double> out;
+        opg::analytic::average<ML>(ML::prepare_generic<long double>(base), nullptr, 0, sc, nb, path,
+                                   false, o, out, nullptr);
+        return out;
+      };
+      auto   a = ev(-2), b = ev(-1), c = ev(1), d = ev(2);
+      double emax = 0, gmax = 0;
+      for (size_t i = 0; i < n; i++) {
+        const double fd = double((a[i] - 8 * b[i] + 8 * c[i] - d[i]) / (12 * h));
+        emax            = std::max(emax, std::fabs(fd - dP[q * n + i]));
+        gmax            = std::max(gmax, std::fabs(fd));
+      }
+      MESSAGE("Decay core, max_amplification " << amp << ", " << sel[q] << ": max|dP| " << gmax
+                                               << ", error " << emax);
+      CHECK(emax < 1e-6 * std::max(gmax, 1e-3));
+    }
   }
 }
 #endif
