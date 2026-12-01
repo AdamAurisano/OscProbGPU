@@ -57,6 +57,10 @@ namespace opg {
       static constexpr int         N    = 3;
       static constexpr const char* name = "Decay";
 
+      /// Analytic bin averages through the non-hermitian path
+      /// (avg/analytic_general.h): H = A/E + V with A = Heff/2 normal.
+      static constexpr bool analytic_general = true;
+
       /// Derivative directions per gradient pass (see opg::grad_traits).
 #ifdef OPG_DECAY_GRAD_CHUNK
       static constexpr int grad_chunk = OPG_DECAY_GRAD_CHUNK;

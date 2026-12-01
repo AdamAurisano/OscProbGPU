@@ -77,13 +77,13 @@ namespace opg {
 
       /// Analytic bin averages (avg/analytic.h): H = Hms/2E + V_cc + aT^(3)
       /// is affine in 1/E with the E-independent aT^(3) terms in the
-      /// constant part, so A = Hms/2 (analytic_vacuum). The terms of
-      /// dimension d >= 4 grow as E^(d-3): points with any of them nonzero,
-      /// and derivatives with respect to them, are refused
-      /// (analytic_unsupported).
-      static constexpr bool analytic_avg         = true;
-      static constexpr bool analytic_vacuum_term = true;
-      static constexpr bool analytic_restricted  = true;
+      /// constant part, A = Hms/2 (analytic_vacuum). The terms of dimension
+      /// d >= 4 grow as E^(d-3): A = dH/du is then taken at each sub-bin
+      /// (analytic_vacuum_at), to second order in the sub-bin width
+      /// (AnalyticAvgOptions::growth).
+      static constexpr bool analytic_avg           = true;
+      static constexpr bool analytic_vacuum_term   = true;
+      static constexpr bool analytic_energy_vacuum = true;
 
       /// Derivative directions per gradient pass (see opg::grad_traits).
 #ifdef OPG_LIV_GRAD_CHUNK
@@ -257,23 +257,55 @@ namespace opg {
         }
       }
 
-      /// Why the analytic averages cannot take P (any scalar type: values,
-      /// and with dual numbers the derivative directions), or nullptr.
-      template <class S> static const char* analytic_unsupported(const PreparedT<S>& P)
+      /// dH/du at energy E (GeV), u = 1/E (upper triangle): Hms / 2 GeV minus
+      /// (d - 3) E^(d-2) times the coefficient of each term of dimension
+      /// d >= 4, conjugated for antineutrinos.
+      template <class S, class Seg>
+      OPG_HD OPG_INLINE static void analytic_vacuum_at(const PreparedT<S>& P, R E, bool nubar,
+                                                       const Seg& seg, Mat<3, S>& A)
       {
+        using C = Complex<S>;
+        analytic_vacuum(P, false, seg, A);
+        R epow = R(constants::kGeV2eV) * E;  // 1e9 E^(d-2) at d = 3
+        OPG_UNROLL
+        for (int dim = 4; dim < 9; dim++) {
+          epow *= E;
+          const int c = (dim - 3) / 2;
+          const R   f = -R(dim - 3) * epow;
+          OPG_UNROLL
+          for (int i = 0; i < 3; i++) {
+            OPG_UNROLL
+            for (int j = i; j < 3; j++) {
+              C t(S(f), S(0));
+              if (dim % 2 == 1) t *= nubar ? -P.aT[i][j][c] : P.aT[i][j][c];
+              else if (dim == 4) t *= S(R(-4) / R(3)) * P.cT[i][j][c];
+              else t *= -P.cT[i][j][c];
+              A(i, j) += t;
+            }
+          }
+        }
+        if (nubar) {
+          OPG_UNROLL
+          for (int i = 0; i < 3; i++)
+            OPG_UNROLL
+          for (int j = i + 1; j < 3; j++) A(i, j) = conj(A(i, j));
+        }
+      }
+
+      /// Powers n = d - 3 of the terms of dimension d >= 4 that P uses
+      /// (values, and with dual numbers the derivative directions), bit n - 1.
+      template <class S> static unsigned analytic_growth(const PreparedT<S>& P)
+      {
+        unsigned m = 0;
         for (int i = 0; i < 3; i++)
           for (int j = i; j < 3; j++)
             for (int c = 0; c < 3; c++) {
-              const bool a = c > 0 && !(is_exact_zero(P.aT[i][j][c].re) &&
-                                        is_exact_zero(P.aT[i][j][c].im));
-              const bool t = !(is_exact_zero(P.cT[i][j][c].re) && is_exact_zero(P.cT[i][j][c].im));
-              if (a || t)
-                return "LIV terms of dimension d >= 4 (cT4..cT8, aT5, aT7) grow as E^(d-3) and "
-                       "are not affine in 1/E: the analytic averages need them zero and not "
-                       "differentiated (only aT3 is supported); use the Gauss-Legendre "
-                       "averages (avg_path) instead";
+              if (c > 0 && !(is_exact_zero(P.aT[i][j][c].re) && is_exact_zero(P.aT[i][j][c].im)))
+                m |= 1u << (2 * c - 1);  // d = 3 + 2c, n = 2c
+              if (!(is_exact_zero(P.cT[i][j][c].re) && is_exact_zero(P.cT[i][j][c].im)))
+                m |= 1u << (2 * c);  // d = 4 + 2c, n = 1 + 2c
             }
-        return nullptr;
+        return m;
       }
 
       OPG_HD OPG_INLINE static Mat<3, R> initial(const Prepared&, bool)

@@ -7,6 +7,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/array.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
@@ -969,7 +970,8 @@ namespace {
   }
 
   /// Analytic bin averages and their batch handles (models with
-  /// Model::analytic_avg: Fast, NSI, NUNM, Sterile, SNSI, LIV, SiderealLIV).
+  /// Model::analytic_avg: Fast, NSI, NUNM, Sterile, SNSI, LIV, SiderealLIV;
+  /// Model::analytic_general: Decay, whose batch handles stay on the host).
   template <class Model>
   void bind_analytic(nb::module_& m, nb::class_<PyModel<Model>>& c, const char* name)
   {
@@ -1412,8 +1414,17 @@ NB_MODULE(_oscprobgpu, m)
       .def_rw("extra_potential", &opg::AnalyticAvgOptions::extra_potential,
               "Size (eV) of non-matter terms the width rule should count with the matter "
               "potential (E-independent LIV terms, SNSI's mass term between segments; 0).")
+      .def_rw("growth", &opg::AnalyticAvgOptions::growth,
+              "Bounds (eV at 1 GeV) on terms growing as E^n, n = 1..5 (LIV aT/cT of dimension "
+              "n + 3, SiderealLIV cT: n = 1), as a list of 5; required for the powers a point "
+              "uses. Assign the whole list (opt.growth = [...]): item assignment changes a "
+              "copy.")
       .def_rw("max_width", &opg::AnalyticAvgOptions::max_width,
               "Largest relative sub-bin width u_hi/u_lo - 1 (0.1).")
+      .def_rw("max_amplification", &opg::AnalyticAvgOptions::max_amplification,
+              "Non-hermitian models (Decay): sub-bins whose evolution amplifies decayed "
+              "states by more than this (strong decay on paths of several segments) are "
+              "averaged by Gauss-Legendre quadrature of the exact probabilities (100).")
       .def_rw("nsub", &opg::AnalyticAvgOptions::nsub,
               "> 0: this many sub-bins per bin, uniform in 1/E (tol unused).")
       .def_rw("fast_begin", &opg::AnalyticAvgOptions::fast_begin)
@@ -1676,4 +1687,5 @@ NB_MODULE(_oscprobgpu, m)
              w.params.SetAlpha3(a);
            },
            "alpha3"_a, "alpha_3 = m_3/tau_3 in eV^2");
+  bind_analytic<Decay>(m, cd, "Decay");
 }

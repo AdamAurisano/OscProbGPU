@@ -713,7 +713,8 @@ namespace opg {
 
       //.......................................................................
       // Analytic bin averages for fixed paths (avg/analytic.h; Fast, NSI,
-      // NUNM, Sterile, SNSI, LIV aT3, SiderealLIV aT): first-order
+      // NUNM, Sterile, SNSI, LIV aT3, SiderealLIV aT; Decay through
+      // avg/analytic_general.h, on the host only): first-order
       // expansion of the evolution operator in 1/E on sub-bins, after
       // OscProb's PMNS_Maltoni; fast oscillations are averaged exactly. Sub-bins are computed on the GPUs with the CUDA
       // backend (double precision; opt.host = true: on the host), else on
@@ -793,7 +794,7 @@ namespace opg {
           if (var == BinVar::E) { lo.push_back(1 / e1); hi.push_back(1 / e0); }
           else { lo.push_back(e0 / Ltot); hi.push_back(e1 / Ltot); }
         }
-        return analytic::make_subbins(lo, hi, measure, analytic::subbin_width(path, opt), opt);
+        return analytic::make_subbins(lo, hi, measure, analytic::width_rule(path, opt), opt);
       }
 
       //.......................................................................
@@ -848,7 +849,10 @@ namespace opg {
         std::vector<double> uc;
         std::vector<int>    cs, perm;
         if (path.size() == 1) {
-          analytic::make_cells(sub, opt.cells ? analytic::cell_width(path, opt) : 0.0,
+          analytic::make_cells(sub,
+                               opt.cells ? analytic::cell_width(path, opt,
+                                                                analytic::max_energy(sub))
+                                         : 0.0,
                                opt.cell_pieces, perm, uc, cs);
           for (int i : perm) b.sub.push_back(sub[size_t(i)]);
         }
@@ -1331,12 +1335,16 @@ namespace opg {
           std::vector<Mat<N, R>>        da;
           P[p] = Model::prepare(points[p]);
           if (want) build_chunks(points[p], ch);
-          analytic::vacuum_term<Model>(P[p], want ? &ch : nullptr, npar, b.nubar, A[p], da);
+          if constexpr (has_analytic_general<Model>::value)  // device batches: never on a GPU
+            analytic::vacuum_term_general<Model>(P[p], want ? &ch : nullptr, npar, b.nubar, A[p], da);
+          else
+            analytic::vacuum_term<Model>(P[p], want ? &ch : nullptr, npar, b.nubar, A[p], da);
           for (int c = 0; c < nchunk; c++) G[size_t(p) * nchunk + c] = ch[c];
           for (int q = 0; q < npar; q++) dA[size_t(p) * npar + q] = da[q];
         }
         for (size_t p = 0; p < np; p++)  // e.g. LIV terms growing with E
-          analytic::check_supported<Model>(P[p], G.data() + p * size_t(nchunk), size_t(nchunk));
+          analytic::check_supported<Model>(P[p], G.data() + p * size_t(nchunk), size_t(nchunk),
+                                          b.opt);
       }
 
       /// Position of prod_height_scale among the selected gradient

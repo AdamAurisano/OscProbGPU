@@ -15,6 +15,7 @@
 #ifndef OPG_ENGINE_H
 #define OPG_ENGINE_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -80,8 +81,26 @@ namespace opg {
       /// times 1e9), or SNSI's density-dependent mass term between segments.
       /// Fixed by the caller (the sub-bins never depend on the parameters).
       double extra_potential = 0;
+      /// Bounds on terms of the Hamiltonian that grow as E^n (not affine in
+      /// 1/E), growth[n - 1] for n = 1..5, in eV at E = 1 GeV: LIV aT^(d) /
+      /// cT^(d) of dimension d = n + 3 (|cT^(4)| * 4/3 * 1e9 for n = 1,
+      /// |aT^(5)| * 1e9 for n = 2, ...; per matrix element, summed),
+      /// SiderealLIV cT (n = 1; times the direction factors, <= 2). The
+      /// analytic averages expand such terms to first order about each
+      /// sub-bin, so they are no longer exact in vacuum: the width rule adds
+      /// (0.005 + n (n + 1) / 12) g_n E^n L at the highest energy of each bin
+      /// to 0.005 sum V L. Required (> 0) for every power that a point or a
+      /// derivative direction uses, unless nsub > 0; fixed by the caller (the
+      /// sub-bins never depend on the parameters).
+      std::array<double, 5> growth = {};
       /// Largest relative sub-bin width r = u_hi / u_lo - 1.
       double max_width = 0.1;
+      /// Non-hermitian models (Decay): largest amplification kappa =
+      /// max cond(T) of the evolution before a segment for which a sub-bin
+      /// is expanded analytically; beyond it (strong decay on paths of
+      /// several segments) the sub-bin is averaged by Gauss-Legendre
+      /// quadrature of the exact probabilities (see analytic_general.h).
+      double max_amplification = 100;
       /// > 0: this many sub-bins per bin, uniform in 1/E (tol, max_width
       /// unused).
       int nsub = 0;

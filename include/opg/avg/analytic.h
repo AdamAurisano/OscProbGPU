@@ -16,16 +16,20 @@
 /// with T the evolution before the segment and A_seg = dH/du on the
 /// segment: one A for most models, per segment for SNSI, whose scalar term
 /// enters the mass matrix (has_segment_vacuum). Terms that are not affine in
-/// 1/E (LIV d >= 4, SiderealLIV cT) are refused (has_analytic_restriction). With K = W diag(mu) W^dag, the
+/// 1/E (LIV d >= 4, SiderealLIV cT; has_energy_vacuum) enter through A =
+/// dH/du at each sub-bin, which makes the expansion second order in the
+/// sub-bin width also in vacuum; the caller bounds them
+/// (AnalyticAvgOptions::growth) and the width rule shrinks the sub-bins with
+/// E accordingly. With K = W diag(mu) W^dag, the
 /// average of P(a -> b) over d in [-h, h] with weight 1 + beta d / h is
 ///
 ///   Pbar_ab = sum_nm B_bn conj(B_bm) conj(W_an) W_am F(mu_n - mu_m),
 ///   B = S0 W,  F(x) = j0(xh) - i beta j1(xh),
 ///
-/// which is exact in vacuum. Bins are split into sub-bins of geometric
-/// widths (u_hi/u_lo = 1 + r, r fixed by the binning, the path and the
-/// options, never by the oscillation parameters, so averages are smooth in
-/// the parameters). The first-order error is ~ 0.004 r^2 sum(V L), with V
+/// which is exact in vacuum (for H affine in 1/E). Bins are split into
+/// sub-bins of geometric widths (u_hi/u_lo = 1 + r, r fixed by the binning,
+/// the path and the options, never by the oscillation parameters, so
+/// averages are smooth in the parameters). The first-order error is ~ 0.004 r^2 sum(V L), with V
 /// the matter potential at Z/A = 1 (NOvA FD: sum(V L) = 0.88), i.e. about
 /// 0.7 tol with the default rule r = sqrt(tol / (0.005 sum(V L))).
 ///
@@ -43,6 +47,7 @@
 #define OPG_AVG_ANALYTIC_H
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -113,6 +118,27 @@ namespace opg {
   struct has_segment_vacuum<Model, std::void_t<decltype(Model::analytic_segment_vacuum)>>
       : std::bool_constant<Model::analytic_segment_vacuum> {};
 
+  /// Whether the Hamiltonian has terms that grow with E, i.e. is not affine
+  /// in 1/E (Model::analytic_energy_vacuum, with analytic_vacuum_term; LIV
+  /// d >= 4, SiderealLIV cT): A = dH/du is then taken at the expansion point
+  /// of each sub-bin, Model::analytic_vacuum_at(P, E, nubar, seg, A) (upper
+  /// triangle, any scalar type of the prepared state and segment), and the
+  /// averages are no longer exact in vacuum (second order in the sub-bin
+  /// width; see AnalyticAvgOptions::growth). Model::analytic_growth(P)
+  /// returns the powers n of the terms ~ E^n that P (values, or with dual
+  /// numbers the derivative directions) uses, as a bit mask (bit n - 1).
+  template <class Model, class = void> struct has_energy_vacuum : std::false_type {};
+  template <class Model>
+  struct has_energy_vacuum<Model, std::void_t<decltype(Model::analytic_energy_vacuum)>>
+      : std::bool_constant<Model::analytic_energy_vacuum> {};
+
+  /// Whether A is evaluated per segment and sub-bin (has_segment_vacuum or
+  /// has_energy_vacuum) instead of once per call.
+  template <class Model>
+  struct has_local_vacuum
+      : std::bool_constant<has_segment_vacuum<Model>::value || has_energy_vacuum<Model>::value> {
+  };
+
   /// Whether the Hamiltonian of the analytic averages is
   /// Model::analytic_hamiltonian(P, E, nubar, seg, H) instead of
   /// Model::hamiltonian (Model::analytic_own_hamiltonian; SiderealLIV, whose
@@ -134,6 +160,16 @@ namespace opg {
   struct has_analytic_restriction<Model, std::void_t<decltype(Model::analytic_restricted)>>
       : std::bool_constant<Model::analytic_restricted> {};
 
+  /// Whether the analytic averages support a model through the
+  /// non-hermitian path of analytic_general.h (Model::analytic_general =
+  /// true; Decay): Model::hamiltonian(P, E, nubar, seg) returns the full 3x3
+  /// H (any scalar type of the prepared state and segment), affine in 1/E
+  /// with E-independent matter terms, and the state is the amplitude matrix.
+  template <class Model, class = void> struct has_analytic_general : std::false_type {};
+  template <class Model>
+  struct has_analytic_general<Model, std::void_t<decltype(Model::analytic_general)>>
+      : std::bool_constant<Model::analytic_general> {};
+
   namespace analytic {
 
     /// The model's Hamiltonian at energy E for the analytic averages
@@ -147,16 +183,41 @@ namespace opg {
       else Model::hamiltonian(prep, E, nubar, s, H);
     }
 
-    /// A = dH/du of a segment (full hermitian matrix) for models with
-    /// has_segment_vacuum.
+    /// A = dH/du of a segment at u0 (upper triangle, any scalar type) for
+    /// models with has_local_vacuum.
+    template <class Model, class P, class Seg, class M>
+    OPG_HD OPG_INLINE void local_vacuum(const P& prep, typename Model::Real u0, bool nubar,
+                                        const Seg& s, M& A)
+    {
+      if constexpr (has_energy_vacuum<Model>::value)
+        Model::analytic_vacuum_at(prep, typename Model::Real(1) / u0, nubar, s, A);
+      else {
+        (void)u0;
+        Model::analytic_vacuum(prep, nubar, s, A);
+      }
+    }
+
+    /// The same as a full hermitian matrix.
     template <class Model, class P, class Seg>
-    OPG_HD OPG_INLINE Mat<Model::N, typename Model::Real> seg_vacuum(const P& prep, bool nubar,
-                                                                    const Seg& s)
+    OPG_HD OPG_INLINE Mat<Model::N, typename Model::Real> seg_vacuum(const P& prep,
+                                                                    typename Model::Real u0,
+                                                                    bool nubar, const Seg& s)
     {
       Mat<Model::N, typename Model::Real> A;
-      Model::analytic_vacuum(prep, nubar, s, A);
+      local_vacuum<Model>(prep, u0, nubar, s, A);
       hermitize_from_upper(A);
       return A;
+    }
+
+    /// Powers n of the terms ~ E^n a prepared state (any scalar type) uses,
+    /// as a bit mask (bit n - 1; has_energy_vacuum), else 0.
+    template <class Model, class P> inline unsigned growth_mask(const P& prep)
+    {
+      if constexpr (has_energy_vacuum<Model>::value) return Model::analytic_growth(prep);
+      else {
+        (void)prep;
+        return 0u;
+      }
     }
 
     /// Reason why a prepared state (any scalar type) cannot be averaged
@@ -511,8 +572,8 @@ namespace opg {
         ham<Model>(P, E0, nubar, path[s], H);
         jacobi_hermitian<N, R>(H, d.V, d.lam);
         d.L = length_in_eV(path[s].length);
-        if constexpr (has_segment_vacuum<Model>::value)
-          d.At = sandwich(d.V, seg_vacuum<Model>(P, nubar, path[s]));
+        if constexpr (has_local_vacuum<Model>::value)
+          d.At = sandwich(d.V, seg_vacuum<Model>(P, u0, nubar, path[s]));
         else d.At = sandwich(d.V, A);
         const SegFn<R> g{d.L};
         Mat<N, R>      Kt;
@@ -610,15 +671,15 @@ namespace opg {
         Mat<N, D>            HD;
         [[maybe_unused]] Mat<N, D> AD;
         ham<Model>(G.P, E0, nubar, seed_segment(G, path[s]), HD);
-        if constexpr (has_segment_vacuum<Model>::value)
-          Model::analytic_vacuum(G.P, nubar, seed_segment(G, path[s]), AD);
+        if constexpr (has_local_vacuum<Model>::value)
+          local_vacuum<Model>(G.P, u0, nubar, seed_segment(G, path[s]), AD);
         for (int k = 0; k < count; k++) {
           // In the eigenbasis of H: dS_seg = Gamma o dH, and
           // dK_seg = dA o g + sum_l (dH_il A_lj g[l_i - l_j, l_l - l_j] -
           //                        A_il dH_lj g[l_i - l_l, l_i - l_j]).
           const Mat<N, R> dHt = sandwich(d.V, dual_dir<N, R, KD>(HD, k));
           Mat<N, R> dAt;
-          if constexpr (has_segment_vacuum<Model>::value)
+          if constexpr (has_local_vacuum<Model>::value)
             dAt = sandwich(d.V, dual_dir<N, R, KD>(AD, k));
           else dAt = sandwich(d.V, dA[offset + k]);
           Mat<N, R>       dSt, dKt;
@@ -737,8 +798,8 @@ namespace opg {
       Mat<N, R> H;
       ham<Model>(P, R(1) / u0, nubar, seg, H);
       jacobi_hermitian<N, R>(H, s.V, s.lam);
-      if constexpr (has_segment_vacuum<Model>::value)
-        s.At = sandwich(s.V, seg_vacuum<Model>(P, nubar, seg));
+      if constexpr (has_local_vacuum<Model>::value)
+        s.At = sandwich(s.V, seg_vacuum<Model>(P, u0, nubar, seg));
       else s.At = sandwich(s.V, A);
 
       Mat<N, R> Kt;
@@ -1015,24 +1076,24 @@ namespace opg {
     }
 
     /// dA/dp of the parameters of chunk G (offset off): dA + off for models
-    /// with one A, else (has_segment_vacuum) from the dual vacuum term of
-    /// the segment, in buf.
+    /// with one A, else (has_local_vacuum) from the dual vacuum term of
+    /// the segment at u0, in buf.
     template <class Model, int KD>
     OPG_HD inline const Mat<Model::N, typename Model::Real>*
     chunk_dA(const GradPrepared<Model, KD>& G, const Mat<Model::N, typename Model::Real>* dA,
              int off, int count, const Segment<typename Model::Real>& seg, bool nubar,
-             Mat<Model::N, typename Model::Real> (&buf)[KD])
+             typename Model::Real u0, Mat<Model::N, typename Model::Real> (&buf)[KD])
     {
-      if constexpr (has_segment_vacuum<Model>::value) {
+      if constexpr (has_local_vacuum<Model>::value) {
         using R = typename Model::Real;
         Mat<Model::N, Dual<R, KD>> AD;
-        Model::analytic_vacuum(G.P, nubar, seed_segment(G, seg), AD);
+        local_vacuum<Model>(G.P, u0, nubar, seed_segment(G, seg), AD);
         for (int k = 0; k < count; k++) buf[k] = dual_dir<Model::N, R, KD>(AD, k);
         (void)dA, (void)off;
         return buf;
       }
       else {
-        (void)G, (void)count, (void)seg, (void)nubar, (void)buf;
+        (void)G, (void)count, (void)seg, (void)nubar, (void)u0, (void)buf;
         return dA + off;
       }
     }
@@ -1126,7 +1187,8 @@ namespace opg {
             ham<Model>(G[c].P, R(1) / cell.uc, nubar, seed_segment(G[c], seg), HD);
           if constexpr (SW) Model::avg_sandwich(G[c].P, IniD, FinD);
           Mat<N, R>        dAbuf[KD];
-          const Mat<N, R>* dAc = chunk_dA<Model, KD>(G[c], dA, off[c], cnt[c], seg, nubar, dAbuf);
+          const Mat<N, R>* dAc = chunk_dA<Model, KD>(G[c], dA, off[c], cnt[c], seg, nubar, cell.uc,
+                                                         dAbuf);
           for (int k = 0; k < cnt[c]; k++, q++) {
             pid[q] = off[c] + k;
             Mat<N, R> dAt, dHt;
@@ -1273,7 +1335,8 @@ namespace opg {
         if (!st) ham<Model>(G[c].P, R(1) / cell.uc, nubar, seed_segment(G[c], seg), HD);
         if constexpr (SW) Model::avg_sandwich(G[c].P, IniD, FinD);
         Mat<N, R>        dAbuf[KD];
-        const Mat<N, R>* dAc = chunk_dA<Model, KD>(G[c], dA, off[c], cnt[c], seg, nubar, dAbuf);
+        const Mat<N, R>* dAc = chunk_dA<Model, KD>(G[c], dA, off[c], cnt[c], seg, nubar, cell.uc,
+                                                         dAbuf);
         for (int k = 0; k < cnt[c]; k++) {
           Mat<N, R> dAt, dHt;
           fused_dH<Model, KD>(s, dAc, k, st, HD, dAt, dHt);
@@ -1344,20 +1407,55 @@ namespace opg {
       }
     }
 
+    /// The sub-bin width rule of a path and options: the relative width
+    /// r(E) of the geometric sub-bins of a bin whose highest energy is E,
+    /// r = sqrt(tol / (0.005 phi + sum_n c_n g_n E^n L)), capped at
+    /// max_width, with phi = sum (V + extra_potential) L (V at Z/A = 1),
+    /// g = opt.growth, c_n = 0.005 + n (n + 1) / 12 (the terms ~ E^n act as
+    /// a potential, and their curvature in 1/E adds a phase error of
+    /// n (n + 1) / 24 g_n E^n L r^2 per sub-bin, counted twice) and L the
+    /// path length.
+    struct WidthRule {
+        double                tol = 0, max_width = 0.1, phi = 0, L = 0;
+        std::array<double, 5> g   = {};
+        double                operator()(double E) const
+        {
+          double q = 0.005 * phi;
+          for (int n = 1; n <= 5; n++)
+            if (g[size_t(n - 1)] != 0)
+              q += (0.005 + n * (n + 1) / 12.0) * std::fabs(g[size_t(n - 1)]) *
+                   std::pow(E, n) * L;
+          if (q <= 0 || !(tol > 0)) return max_width;
+          return std::min(max_width, std::sqrt(tol / q));
+        }
+    };
+
+    /// Highest energy of a list of sub-bins (1 / smallest u).
+    inline double max_energy(const std::vector<AnalyticSubBin>& sub)
+    {
+      double u = 1e300;
+      for (const auto& s : sub) u = std::min(u, s.u0 - s.h);
+      return u > 0 && u < 1e300 ? 1 / u : 1e300;
+    }
+
     template <class R>
-    double cell_width(const std::vector<Segment<R>>& path, const AnalyticAvgOptions& opt);
+    WidthRule width_rule(const std::vector<Segment<R>>& path, const AnalyticAvgOptions& opt);
+    template <class R>
+    double cell_width(const std::vector<Segment<R>>& path, const AnalyticAvgOptions& opt,
+                      double emax);
 
     /// Sub-bins of 1/E bins [ulo[i], uhi[i]] for a measure (uniform in E,
-    /// log E or 1/E) and the options; r is the relative width of the
-    /// geometric sub-bins (ignored if opt.nsub > 0).
+    /// log E or 1/E) and the options; the geometric sub-bins of bin i have
+    /// relative width rule(1 / ulo[i]) (ignored if opt.nsub > 0).
     inline std::vector<AnalyticSubBin> make_subbins(const std::vector<double>& ulo,
                                                     const std::vector<double>& uhi,
-                                                    EMeasure measure, double r,
+                                                    EMeasure measure, const WidthRule& rule,
                                                     const AnalyticAvgOptions& opt)
     {
       std::vector<AnalyticSubBin> sb;
       for (size_t b = 0; b < ulo.size(); b++) {
         const double lo = ulo[b], hi = uhi[b];
+        const double r  = opt.nsub > 0 ? 0.0 : rule(1 / lo);
         int          n;
         if (opt.nsub > 0) n = opt.nsub;
         else n = std::max(1, int(std::ceil(std::log(hi / lo) / std::log1p(r) - 1e-9)));
@@ -1488,19 +1586,47 @@ namespace opg {
     /// Throws std::invalid_argument if the prepared state P or (with
     /// chunks) a derivative direction cannot be averaged analytically
     /// (has_analytic_restriction, e.g. LIV terms that grow with E).
+    /// Also if they use terms that grow as E^n (has_energy_vacuum) without a
+    /// bound opt.growth[n - 1] > 0 (unless opt.nsub > 0).
     template <class Model>
     void check_supported(const typename Model::Prepared& P, const GradChunk<Model>* chunks,
-                         size_t nchunk)
+                         size_t nchunk, const AnalyticAvgOptions& opt)
     {
-      const char* why = unsupported<Model>(P);
+      const char* why  = unsupported<Model>(P);
+      unsigned    mask = growth_mask<Model>(P);
       if constexpr (grad_traits<Model>::enabled) {
         for (size_t c = 0; c < nchunk && !why; c++) why = unsupported<Model>(chunks[c].P.P);
+        for (size_t c = 0; c < nchunk; c++) mask |= growth_mask<Model>(chunks[c].P.P);
       }
       else (void)chunks, (void)nchunk;
       if (why)
         throw std::invalid_argument(std::string("avg_path_analytic (") + Model::name + "): " +
                                     why);
+      if (opt.nsub > 0) return;
+      for (int n = 1; n <= 5; n++)
+        if (((mask >> (n - 1)) & 1u) && !(std::fabs(opt.growth[size_t(n - 1)]) > 0))
+          throw std::invalid_argument(
+              std::string("avg_path_analytic (") + Model::name + "): the point (or a gradient "
+              "parameter) uses terms that grow as E^" + std::to_string(n) + " (not affine in "
+              "1/E); set AnalyticAvgOptions::growth[" + std::to_string(n - 1) + "] to a bound "
+              "on their size (eV at 1 GeV) so the sub-bin widths account for them, or use the "
+              "Gauss-Legendre averages (avg_path)");
     }
+
+    template <class Model>
+    void vacuum_term_general(const typename Model::Prepared& P,
+                             const std::vector<GradChunk<Model>>* chunks, int npar, bool nubar,
+                             Mat<Model::N, typename Model::Real>& A,
+                             std::vector<Mat<Model::N, typename Model::Real>>& dA);
+    template <class Model>
+    size_t subbins_host_general(const typename Model::Prepared& P,
+                                const std::vector<GradChunk<Model>>* chunks, int npar,
+                                const Mat<Model::N, typename Model::Real>& A,
+                                const Mat<Model::N, typename Model::Real>* dA,
+                                const std::vector<AnalyticSubBin>& sub,
+                                const std::vector<Segment<typename Model::Real>>& path, bool nubar,
+                                const AnalyticAvgOptions& opt, typename Model::Real* sp,
+                                typename Model::Real* sg);
 
     /// Averages over explicit sub-bins: out[a][b][bin] (and
     /// dout[p][a][b][bin] with chunks), normalised by the sum of the
@@ -1516,36 +1642,52 @@ namespace opg {
     {
       using R         = typename Model::Real;
       constexpr int N = Model::N;
-      static_assert(has_analytic_avg<Model>::value,
-                    "analytic averages need a hermitian model affine in 1/E "
-                    "(Model::analytic_avg)");
+      static_assert(has_analytic_avg<Model>::value || has_analytic_general<Model>::value,
+                    "analytic averages need a model affine in 1/E "
+                    "(Model::analytic_avg or Model::analytic_general)");
       if (path.empty()) throw std::invalid_argument("avg_path_analytic: empty path");
-      check_supported<Model>(P, chunks ? chunks->data() : nullptr, chunks ? chunks->size() : 0);
+      check_supported<Model>(P, chunks ? chunks->data() : nullptr, chunks ? chunks->size() : 0,
+                             opt);
       for (const auto& s : sub_in)
         if (s.bin < 0 || size_t(s.bin) >= nbins || !(s.u0 > 0) || !(s.h >= 0))
           throw std::invalid_argument("avg_path_analytic: bad sub-bin");
 
       Mat<N, R>              A;
       std::vector<Mat<N, R>> dA;
+      const size_t           nch = size_t(N) * N;
+      const size_t           ng  = chunks ? size_t(npar) * nch : 0;
+      std::vector<R>         sp, sg;
+      std::vector<AnalyticSubBin> subc;
+      if constexpr (has_analytic_general<Model>::value) {
+        // Non-hermitian models (analytic_general.h): host, no cells.
+        (void)engine;
+        vacuum_term_general<Model>(P, chunks, npar, nubar, A, dA);
+        sp.resize(sub_in.size() * nch);
+        sg.resize(sub_in.size() * ng);
+        subbins_host_general<Model>(P, chunks, npar, A, dA.data(), sub_in, path, nubar, opt,
+                                    sp.data(), sg.data());
+        subc = sub_in;
+      }
+      else {
       vacuum_term<Model>(P, chunks, npar, nubar, A, dA);
 
       // One-segment paths: cells (sub-bins sharing an expansion, contiguous
       // in the reordered list subc), else one cell per sub-bin.
       std::vector<int>            perm, cstart;
       std::vector<double>         uc;
-      std::vector<AnalyticSubBin> subc;
       const bool                  one = path.size() == 1;
       if (one) {
-        make_cells(sub_in, opt.cells ? cell_width(path, opt) : 0.0, opt.cell_pieces, perm, uc,
-                   cstart);
+        make_cells(sub_in, opt.cells ? cell_width(path, opt, max_energy(sub_in)) : 0.0,
+                   opt.cell_pieces, perm, uc, cstart);
         subc.reserve(sub_in.size());
         for (int i : perm) subc.push_back(sub_in[size_t(i)]);
       }
-      const std::vector<AnalyticSubBin>& sub = one ? subc : sub_in;
+      if (!one) subc = sub_in;
+      const std::vector<AnalyticSubBin>& sub = subc;
 
-      const size_t   ns = sub.size(), nch = size_t(N) * N;
-      const size_t   ng = chunks ? size_t(npar) * nch : 0;
-      std::vector<R> sp(ns * nch), sg(ns * ng);
+      const size_t   ns = sub.size();
+      sp.resize(ns * nch);
+      sg.resize(ns * ng);
       const bool     dev = engine && !opt.host &&
                        engine->analytic_subbins(P, chunks, npar, A, dA.data(), sub.data(), ns,
                                                 path.data(), int(path.size()), nubar,
@@ -1555,6 +1697,9 @@ namespace opg {
       if (!dev)
         subbins_host<Model>(P, chunks, npar, A, dA.data(), sub, path, nubar, opt, uc, cstart,
                             sp.data(), sg.data());
+      }
+      const std::vector<AnalyticSubBin>& sub = subc;
+      const size_t                       ns  = sub.size();
 
       // Fixed-order reduction (independent of the thread count and devices).
       std::vector<double> wsum(nbins, 0.0);
@@ -1584,37 +1729,52 @@ namespace opg {
         }
     }
 
-    /// Relative sub-bin width for a path: sqrt(tol / (0.005 sum V L)) with
-    /// V = sqrt(2) G_F N_A rho (Z/A = 1) + opt.extra_potential, capped at
-    /// opt.max_width.
+    /// The width rule of a path and options (see WidthRule).
+    template <class R>
+    inline WidthRule width_rule(const std::vector<Segment<R>>& path, const AnalyticAvgOptions& opt)
+    {
+      if (!(opt.max_width > 0)) throw std::invalid_argument("avg_path_analytic: max_width <= 0");
+      WidthRule w;
+      w.tol       = opt.tol;
+      w.max_width = opt.max_width;
+      w.g         = opt.growth;
+      for (const auto& s : path) {
+        const double L = length_in_eV(double(s.length));
+        w.phi += constants::matter_prefactor() * std::fabs(double(s.density)) * L;
+        w.phi += std::fabs(opt.extra_potential) * L;
+        w.L += L;
+      }
+      return w;
+    }
+
+    /// Relative sub-bin width for a path without terms growing with E:
+    /// sqrt(tol / (0.005 sum V L)) with V = sqrt(2) G_F N_A rho (Z/A = 1) +
+    /// opt.extra_potential, capped at opt.max_width.
     template <class R>
     inline double subbin_width(const std::vector<Segment<R>>& path, const AnalyticAvgOptions& opt)
     {
-      double phi = 0;
-      for (const auto& s : path)
-        phi += constants::matter_prefactor() * std::fabs(double(s.density)) *
-               length_in_eV(double(s.length));
-      if (opt.extra_potential != 0)
-        for (const auto& s : path)
-          phi += std::fabs(opt.extra_potential) * length_in_eV(double(s.length));
-      if (!(opt.max_width > 0)) throw std::invalid_argument("avg_path_analytic: max_width <= 0");
-      if (phi <= 0 || !(opt.tol > 0)) return opt.max_width;
-      return std::min(opt.max_width, std::sqrt(opt.tol / (0.005 * phi)));
+      WidthRule w = width_rule(path, opt);
+      w.g         = {};
+      return w(0);
     }
 
     /// Relative width of the cells of a one-segment path (opt.cells): half
-    /// the uncapped sub-bin width rule (pieces sit off the expansion point:
-    /// ~3x the mean d^2 of a centred sub-bin), at most opt.cell_max_width.
+    /// the uncapped sub-bin width rule at energy emax, the highest of the
+    /// binning (pieces sit off the expansion point: ~3x the mean d^2 of a
+    /// centred sub-bin), at most opt.cell_max_width.
     template <class R>
-    inline double cell_width(const std::vector<Segment<R>>& path, const AnalyticAvgOptions& opt)
+    inline double cell_width(const std::vector<Segment<R>>& path, const AnalyticAvgOptions& opt,
+                             double emax)
     {
-      AnalyticAvgOptions o = opt;
-      o.max_width          = 1e300;
-      return std::min(opt.cell_max_width, 0.5 * subbin_width(path, o));
+      WidthRule w = width_rule(path, opt);
+      w.max_width = 1e300;
+      return std::min(opt.cell_max_width, 0.5 * w(emax));
     }
 
   } // namespace analytic
 
 } // namespace opg
+
+#include "analytic_general.h"
 
 #endif

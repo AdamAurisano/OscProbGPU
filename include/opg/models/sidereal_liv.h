@@ -224,12 +224,12 @@ namespace opg {
       // A fixed path with the direction and sidereal time of the prepared
       // state (SetNeutrinoDirection, SetTimeHours; per batch point, the
       // point's). H = Hms/2E + V_cc + (aT terms) is affine in 1/E with
-      // A = Hms/2; the cT terms grow as E and are refused (values and
-      // derivatives).
+      // A = Hms/2; the cT terms grow as E: A = dH/du is then taken at each
+      // sub-bin (analytic_vacuum_at; AnalyticAvgOptions::growth, n = 1).
       static constexpr bool analytic_avg             = true;
       static constexpr bool analytic_vacuum_term     = true;
       static constexpr bool analytic_own_hamiltonian = true;
-      static constexpr bool analytic_restricted      = true;
+      static constexpr bool analytic_energy_vacuum   = true;
 
       /// The state of a fixed path (as initial(P, nubar)) for any scalar type.
       template <class S> OPG_HD OPG_INLINE static State fixed_state(const PreparedT<S>& P)
@@ -261,18 +261,47 @@ namespace opg {
           if (nubar && j > i) A(i, j) = conj(A(i, j));
         }
       }
-      /// Why the analytic averages cannot take P (values, and with dual
-      /// numbers the derivative directions), or nullptr.
-      template <class S> static const char* analytic_unsupported(const PreparedT<S>& P)
+      /// dH/du at energy E (GeV), u = 1/E (upper triangle), with the fixed
+      /// direction and time: Hms / 2 GeV - E^2 X, the cT terms of
+      /// hamiltonian() being E X.
+      template <class S, class Seg>
+      OPG_HD OPG_INLINE static void analytic_vacuum_at(const PreparedT<S>& P, R E, bool nubar,
+                                                       const Seg& seg, Mat<3, S>& A)
+      {
+        analytic_vacuum(P, nubar, seg, A);
+        const State st = fixed_state(P);
+        const R     sw = st.sw, cw = st.cw;
+        const R     ev = R(constants::kGeV2eV);
+        const R     N0 = st.N[0], N1 = st.N[1], N2 = st.N[2];
+        const R     f  = -E * E;
+        OPG_UNROLL
+        for (int i = 0; i < 3; i++)
+          OPG_UNROLL
+        for (int j = i; j < 3; j++) {
+          const S& c00 = P.c[i][j][0];
+          const S& c11 = P.c[i][j][1];
+          const S& c01 = P.c[i][j][2];
+          const S& c02 = P.c[i][j][3];
+          const S& c12 = P.c[i][j][4];
+          const S  As1 = ev * (R(2) * N1 * N2 * c02 - R(2) * N0 * N2 * c12);
+          const S  Ac1 = ev * (R(-2) * N0 * N2 * c02 - R(2) * N1 * N2 * c12);
+          const S  Bs1 = ev * (N0 * N1 * (c00 - c11) - (N0 * N0 - N1 * N1) * c01);
+          const S  Bc1 =
+              ev * (R(-0.5) * (N0 * N0 - N1 * N1) * (c00 - c11) - R(2.0) * N0 * N1 * c01);
+          const S X = As1 * sw + Ac1 * cw + Bs1 * R(2) * sw * cw + Bc1 * (cw * cw - sw * sw);
+          A(i, j).re += f * X;  // real: unchanged by the conjugation for antineutrinos
+        }
+      }
+
+      /// The cT terms (~ E, bit 0) if P uses them (values, and with dual
+      /// numbers the derivative directions).
+      template <class S> static unsigned analytic_growth(const PreparedT<S>& P)
       {
         for (int i = 0; i < 3; i++)
           for (int j = i; j < 3; j++)
             for (int q = 0; q < 5; q++)
-              if (!is_exact_zero(P.c[i][j][q]))
-                return "the cT terms grow as E and are not affine in 1/E: the analytic "
-                       "averages need them zero and not differentiated (only the aT terms are "
-                       "supported); use the Gauss-Legendre averages (avg_path) instead";
-        return nullptr;
+              if (!is_exact_zero(P.c[i][j][q])) return 1u;
+        return 0u;
       }
 
       /// Port of PMNS_SiderealLIV::UpdateHam (upper triangle + diagonal), for
