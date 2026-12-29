@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <memory>
 #include <string>
 #include <stdexcept>
@@ -624,15 +625,25 @@ namespace opg {
         }
         std::vector<Prepared>         P(np);
         std::vector<GradChunk<Model>> G(np * size_t(nchunk));
+        // an exception (e.g. parameters the model refuses) must not leave the
+        // parallel region: keep one and rethrow it after the loop
+        std::exception_ptr err;
 #pragma omp parallel for schedule(static)
         for (long p = 0; p < long(np); p++) {
-          P[size_t(p)] = Model::prepare(points[size_t(p)]);
-          if (want) {
-            std::vector<GradChunk<Model>> ch;
-            build_chunks(points[size_t(p)], ch);
-            std::copy(ch.begin(), ch.end(), G.begin() + long(p) * nchunk);
+          try {
+            P[size_t(p)] = Model::prepare(points[size_t(p)]);
+            if (want) {
+              std::vector<GradChunk<Model>> ch;
+              build_chunks(points[size_t(p)], ch);
+              std::copy(ch.begin(), ch.end(), G.begin() + long(p) * nchunk);
+            }
+          }
+          catch (...) {
+#pragma omp critical(opg_batch_prepare)
+            if (!err) err = std::current_exception();
           }
         }
+        if (err) std::rethrow_exception(err);
         std::vector<R> dens, zoa;
         if (earths) batch_earth_tables(*earths, dens, zoa);
         fEngine->binned_batch(np, P.data(), G.data(), nchunk, want ? int(fGradIdx.size()) : 0,
@@ -1329,19 +1340,27 @@ namespace opg {
         A.resize(np);
         dA.resize(np * size_t(npar));
         G.resize(np * size_t(nchunk));
+        std::exception_ptr err;  // as in calculate_binned_batch_impl
 #pragma omp parallel for schedule(static)
         for (long p = 0; p < long(np); p++) {
-          std::vector<GradChunk<Model>> ch;
-          std::vector<Mat<N, R>>        da;
-          P[p] = Model::prepare(points[p]);
-          if (want) build_chunks(points[p], ch);
-          if constexpr (has_analytic_general<Model>::value)  // device batches: never on a GPU
-            analytic::vacuum_term_general<Model>(P[p], want ? &ch : nullptr, npar, b.nubar, A[p], da);
-          else
-            analytic::vacuum_term<Model>(P[p], want ? &ch : nullptr, npar, b.nubar, A[p], da);
-          for (int c = 0; c < nchunk; c++) G[size_t(p) * nchunk + c] = ch[c];
-          for (int q = 0; q < npar; q++) dA[size_t(p) * npar + q] = da[q];
+          try {
+            std::vector<GradChunk<Model>> ch;
+            std::vector<Mat<N, R>>        da;
+            P[p] = Model::prepare(points[p]);
+            if (want) build_chunks(points[p], ch);
+            if constexpr (has_analytic_general<Model>::value)  // device batches: never on a GPU
+              analytic::vacuum_term_general<Model>(P[p], want ? &ch : nullptr, npar, b.nubar, A[p], da);
+            else
+              analytic::vacuum_term<Model>(P[p], want ? &ch : nullptr, npar, b.nubar, A[p], da);
+            for (int c = 0; c < nchunk; c++) G[size_t(p) * nchunk + c] = ch[c];
+            for (int q = 0; q < npar; q++) dA[size_t(p) * npar + q] = da[q];
+          }
+          catch (...) {
+#pragma omp critical(opg_batch_prepare)
+            if (!err) err = std::current_exception();
+          }
         }
+        if (err) std::rethrow_exception(err);
         for (size_t p = 0; p < np; p++)  // e.g. LIV terms growing with E
           analytic::check_supported<Model>(P[p], G.data() + p * size_t(nchunk), size_t(nchunk),
                                           b.opt);
