@@ -138,7 +138,8 @@ namespace variants {
   {
     opg::NUNM<>::Params p;
     p.mix   = nominal_mix<3>();
-    p.scale = scale;
+    p.scale            = scale;
+    p.allow_high_scale = scale == 1;  // OscProb's high-scale matter term, for comparison only
     p.SetAlpha(0, 0, 0.05, 0);
     p.SetAlpha(1, 0, 0.06, 0);
     p.SetAlpha(2, 0, 0.07, 0);
@@ -148,15 +149,17 @@ namespace variants {
     return p;
   }
 
-  inline opg::NUNM<>::Params nunm_phases()
+  /// sign = -1 flips the phases of alpha: OscProb's antineutrinos (alpha not
+  /// conjugated, reference data) are ours with the opposite phases.
+  inline opg::NUNM<>::Params nunm_phases(double sign = 1)
   {
     opg::NUNM<>::Params p;
     p.mix = nominal_mix<3>();
     p.SetAlpha(0, 0, -0.03, 0);
-    p.SetAlpha(1, 0, 0.02, 0.4);
-    p.SetAlpha(2, 0, 0.04, -2.0);
+    p.SetAlpha(1, 0, 0.02, sign * 0.4);
+    p.SetAlpha(2, 0, 0.04, sign * -2.0);
     p.SetAlpha(1, 1, -0.01, 0);
-    p.SetAlpha(2, 1, 0.05, 1.2);
+    p.SetAlpha(2, 1, 0.05, sign * 1.2);
     p.SetAlpha(2, 2, -0.02, 0);
     p.SetFracVnc(0.7);
     return p;

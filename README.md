@@ -9,7 +9,7 @@ neutrino oscillation calculators, with a batched C++ API and Python bindings.
 |------------------|--------------------------|-------------------------------------------|
 | `opg::Fast`      | `PMNS_Fast`              | standard 3-flavour, matter                |
 | `opg::NSI`       | `PMNS_NSI`               | vector non-standard interactions          |
-| `opg::NUNM`      | `PMNS_NUNM` (scale 0, 1) | non-unitary mixing                        |
+| `opg::NUNM`      | `PMNS_NUNM` (scale 0)    | non-unitary mixing                        |
 | `opg::Sterile`   | `PMNS_Sterile(n)`        | 3+1 sterile neutrino; 3+2, 3+3 as `Sterile5`, `Sterile6` |
 | `opg::Decay`     | `PMNS_Decay`             | invisible decay (non-hermitian H)         |
 | `opg::LIV`       | `PMNS_LIV`               | Lorentz invariance violation (SME, d = 3..8) |
@@ -54,7 +54,7 @@ avg = p.avg_path(edges, 8, np.array([[1285.0, 2.84, 0.5]]))
 ```
 
 Model-specific setters: `NSI.set_eps(i, j, value, phase)`,
-`NSI.set_ferm_coup(e, u, d)`, `NUNM(scale=0|1)`, `NUNM.set_alpha(i, j, value,
+`NSI.set_ferm_coup(e, u, d)`, `NUNM(scale=0)`, `NUNM.set_alpha(i, j, value,
 phase)`, `NUNM.set_frac_vnc(f)`, `Decay.set_alpha2/3(a)`,
 `LIV.set_aT(i, j, dim, value, phase)` (dim 3, 5, 7), `LIV.set_cT(i, j, dim,
 value, phase)` (dim 4, 6, 8), `SNSI.set_eps(i, j, value, phase)` (MeV⁻²),
@@ -1018,6 +1018,17 @@ brute-force midpoint average to 1.5e-6 and with OscProb's `AvgProb` to 4e-4
   already been rotated by the *unnormalised* α, so the first call on a fresh
   `PMNS_NUNM(1)` object differs from subsequent calls (and α is renormalised
   at each segment). The reference values are taken after a warm-up call.
+* **NUNM antineutrinos:** N → N* for antineutrinos, so α is conjugated along
+  with U, and V changes sign. OscProb (7c06b3e) conjugates U and flips V but
+  leaves α as it is, which breaks CPT in vacuum, P(ν̄_a→ν̄_b) = P(ν_b→ν_a),
+  whenever a phase of α is non-zero. Results are identical for real α and for
+  neutrinos; OscProb's antineutrinos equal ours with the α phases reversed
+  (this is how the reference data are compared).
+* **NUNM high scale (scale 1) is disabled.** OscProb's matter term
+  α⁻¹V(α†)⁻¹ does not reproduce the evolution with a decoupled heavy state,
+  which gives α†Vα at both scales, and normalising the rows of α first removes
+  the diagonal α from the matter effect. `allow_high_scale` accepts it, for
+  comparisons with OscProb only.
 * **Sterile** uses a Jacobi eigensolver instead of Eigen's QR, and **Decay** a
   port of Eigen's matrix exponential algorithm, so results agree to round-off
   rather than bit for bit.

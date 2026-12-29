@@ -122,9 +122,10 @@ TEST_CASE("GPU analytic averages agree with the host computation")
             opg::BinVar::E, "NSI");
     // NUNM (sandwiched amplitude, general sub-bin path also for one segment)
     opg::Propagator<opg::NUNM<>> gu(opg::PremModel(), d), cu;
-    for (int scale = 0; scale < 2; scale++) {
-      gu.set_params(variants::nunm(scale));
-      cu.set_params(variants::nunm(scale));
+    for (int scale = 0; scale < 3; scale++) {  // 2: low scale, complex alpha
+      const auto p = scale == 2 ? variants::nunm_phases() : variants::nunm(scale);
+      gu.set_params(p);
+      cu.set_params(p);
       gu.set_gradient_params();
       cu.set_gradient_params();
       std::vector<double> ue;
@@ -405,6 +406,13 @@ TEST_CASE("GPU batched analytic averages of a sandwiched model (NUNM)")
   cpu.set_gradient_params();
   auto ph1  = variants::nunm_phases();
   ph1.scale = 1;
+  {  // refused without the flag: an exception, also from the batch's parallel loop
+    auto                b = prop.analytic_batch({0.5, 1, 2}, {{1300, 2.848, 0.5, 0}}, false,
+                                                opg::EMeasure::Linear, opg::BinVar::E);
+    std::vector<double> bo;
+    CHECK_THROWS_AS(prop.avg_path_analytic_batch(b, {ph1, ph1}, bo), std::invalid_argument);
+  }
+  ph1.allow_high_scale = true;
   const std::vector<M::Params> pts{variants::nunm(0), variants::nunm_phases(), variants::nunm(1),
                                    ph1};
   std::vector<double>          fe, ne;

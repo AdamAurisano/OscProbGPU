@@ -88,7 +88,7 @@ namespace opg {
   /// Whether a model's amplitude is sandwiched, A_ba = (Fin S Ini)_ba with
   /// the evolution S of hamiltonian() and fixed matrices Ini (the initial
   /// states, Model::initial) and Fin (Model::finalize), given by
-  /// Model::avg_sandwich(P, Ini, Fin) for any scalar type of the prepared
+  /// Model::avg_sandwich(P, nubar, Ini, Fin) for any scalar type of the prepared
   /// state (Model::analytic_sandwich = true; NUNM). Such models need not
   /// conserve probability, so they take the general sub-bin path (no fused
   /// one-segment cells, which use unitarity) and no batch handles.
@@ -610,7 +610,7 @@ namespace opg {
       const Mat<N, R>* Wr = &ks.W;
       if constexpr (has_avg_sandwich<Model>::value) {
         Mat<N, R> Ini;
-        Model::avg_sandwich(P, Ini, ks.Fin);
+        Model::avg_sandwich(P, nubar, Ini, ks.Fin);
         ks.B0 = ks.B;
         ks.B  = matmul(ks.Fin, ks.B0);
         ks.Wr = mul_ah(Ini, ks.W);
@@ -712,7 +712,7 @@ namespace opg {
       // A sandwiched model: dB = Fin dS0 W + dFin S0 W, and rho_a also moves with
       // dWr = dIni^dag W (W fixed): d rho_a(n, m) = conj(dWr_an) Wr_am + conj(Wr_an) dWr_am.
       Mat<N, D> IniD, FinD;
-      if constexpr (has_avg_sandwich<Model>::value) Model::avg_sandwich(G.P, IniD, FinD);
+      if constexpr (has_avg_sandwich<Model>::value) Model::avg_sandwich(G.P, nubar, IniD, FinD);
       for (int k = 0; k < count; k++) {
         // In the eigenbasis of K: dM_a = sum_l (dK_nl rho_lm F[..]_nlm -
         // rho_nl dK_lm F[mu_n - mu_l, mu_n - mu_m]); dPbar_ab = 2 Re (dB M_a B^dag)_bb +
@@ -831,7 +831,7 @@ namespace opg {
       }
       if constexpr (has_avg_sandwich<Model>::value) {
         Mat<N, R> Ini;
-        Model::avg_sandwich(P, Ini, s.Fin);
+        Model::avg_sandwich(P, nubar, Ini, s.Fin);
         s.W0 = s.W;
         s.B0 = s.B;
         s.W  = mul_ah(Ini, s.W0);
@@ -1185,7 +1185,7 @@ namespace opg {
           Mat<N, D>  HD, IniD, FinD;
           if (!st)
             ham<Model>(G[c].P, R(1) / cell.uc, nubar, seed_segment(G[c], seg), HD);
-          if constexpr (SW) Model::avg_sandwich(G[c].P, IniD, FinD);
+          if constexpr (SW) Model::avg_sandwich(G[c].P, nubar, IniD, FinD);
           Mat<N, R>        dAbuf[KD];
           const Mat<N, R>* dAc = chunk_dA<Model, KD>(G[c], dA, off[c], cnt[c], seg, nubar, cell.uc,
                                                          dAbuf);
@@ -1333,7 +1333,7 @@ namespace opg {
         const bool st = fused_static(G[c], cnt[c]);
         Mat<N, D>  HD, IniD, FinD;
         if (!st) ham<Model>(G[c].P, R(1) / cell.uc, nubar, seed_segment(G[c], seg), HD);
-        if constexpr (SW) Model::avg_sandwich(G[c].P, IniD, FinD);
+        if constexpr (SW) Model::avg_sandwich(G[c].P, nubar, IniD, FinD);
         Mat<N, R>        dAbuf[KD];
         const Mat<N, R>* dAc = chunk_dA<Model, KD>(G[c], dA, off[c], cnt[c], seg, nubar, cell.uc,
                                                          dAbuf);

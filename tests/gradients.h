@@ -90,11 +90,13 @@ namespace gradtest {
     v.push_back({"nunm_high", variants::nunm(1)});
     auto ph = variants::nunm_phases();
     ph.scale = 1;
+    ph.allow_high_scale = true;
     v.push_back({"nunm_phases_high", ph});
     NUNM::Params p;
     p.mix = variants::nominal_mix<3>();
     v.push_back({"alpha=0", p});
     p.scale = 1;
+    p.allow_high_scale = true;
     v.push_back({"alpha=0,high", p});
     return v;
   }

@@ -79,7 +79,7 @@ def _nsi(devices, eps_emu=0.1):
 
 
 def _nunm(devices, alpha_mue=0.03):
-    p = set_nominal(opg.NUNM(devices=devices, scale=1))
+    p = set_nominal(opg.NUNM(devices=devices, scale=1, allow_high_scale=True))
     p.set_alpha(1, 0, alpha_mue, 0.4)
     p.set_alpha(2, 2, -0.02)
     return p
@@ -111,6 +111,7 @@ def _decay(devices, alpha3=2e-4):
     return p
 
 
+@pytest.mark.parametrize("nubar", [False, True])
 @pytest.mark.parametrize("make,name,x0,nflv", [
     (_decay, "alpha3", 2e-4, 3),
     (_nsi, "eps_emu", 0.1, 3),
@@ -118,7 +119,7 @@ def _decay(devices, alpha3=2e-4):
     (_sterile, "th24", 0.15, 4),
     (_sterile5, "th25", 0.12, 5),
 ])
-def test_g3_path_grad_vs_fd(make, name, x0, nflv, devices):
+def test_g3_path_grad_vs_fd(make, name, x0, nflv, nubar, devices):
     cls = type(make(devices))
     if not cls.has_gradients:
         pytest.skip("gradients disabled at build time")
@@ -126,11 +127,11 @@ def test_g3_path_grad_vs_fd(make, name, x0, nflv, devices):
     E = np.geomspace(0.2, 10, 50)
     p = make(devices)
     p.set_gradient_params([name])
-    P, dP = p.prob_path_grad(E, TEST_PATH, nubar=False)
+    P, dP = p.prob_path_grad(E, TEST_PATH, nubar=nubar)
     assert dP.shape == (1, nflv, nflv, len(E))
     h = 1e-6 * (x0 if make is _decay else 1.0)  # alpha in eV^2: relative step
-    fd = (make(devices, x0 + h).prob_path(E, TEST_PATH) -
-          make(devices, x0 - h).prob_path(E, TEST_PATH)) / (2 * h)
+    fd = (make(devices, x0 + h).prob_path(E, TEST_PATH, nubar=nubar) -
+          make(devices, x0 - h).prob_path(E, TEST_PATH, nubar=nubar)) / (2 * h)
     scale = max(np.abs(fd).max(), 1e-3)
     assert np.abs(dP[0] - fd).max() / scale < 1e-6
 

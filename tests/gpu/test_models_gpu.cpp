@@ -55,17 +55,17 @@ namespace {
 
   template <class Model>
   void check_model(const typename Model::Params& p, const std::string& tag,
-                   double tol_ref = kTolRef, double tol_cpu = kTolCPU)
+                   double tol_ref = kTolRef, double tol_cpu = kTolCPU, int only = -1)
   {
     opg::Propagator<Model> gpu(opg::PremModel(), test_devices());
     opg::Propagator<Model> cpu(opg::PremModel(), {});
     gpu.set_params(p);
     cpu.set_params(p);
 
-    auto rt = refcmp::compare_path(gpu, tag + "_testpath.npy", refcmp::test_path());
-    auto rv = refcmp::compare_path(gpu, tag + "_vacuum.npy", refcmp::vacuum_path());
-    auto rp = refcmp::compare_prem(gpu, tag + "_prem.npy");
-    auto re = refcmp::compare_points(gpu, tag + "_prem.npy");
+    auto rt = refcmp::compare_path(gpu, tag + "_testpath.npy", refcmp::test_path(), only);
+    auto rv = refcmp::compare_path(gpu, tag + "_vacuum.npy", refcmp::vacuum_path(), only);
+    auto rp = refcmp::compare_prem(gpu, tag + "_prem.npy", only);
+    auto re = refcmp::compare_points(gpu, tag + "_prem.npy", 7, only);
     double dc = gpu_vs_cpu_grid(gpu, cpu);
     MESSAGE(tag << " [GPU]: testpath " << rt.max_abs << ", vacuum "
                 << rv.max_abs << ", prem " << rp.max_abs << " ("
@@ -134,7 +134,9 @@ TEST_CASE("GPU OQS matches OscProb and the CPU backend")
 TEST_CASE("GPU NUNM matches OscProb and the CPU backend")
 {
   check_model<opg::NUNM<>>(variants::nunm(0), "nunm");
-  check_model<opg::NUNM<>>(variants::nunm_phases(), "nunm_phases");
+  // OscProb's antineutrinos are ours with the phases of alpha reversed (nunm.h)
+  check_model<opg::NUNM<>>(variants::nunm_phases(), "nunm_phases", kTolRef, kTolCPU, 0);
+  check_model<opg::NUNM<>>(variants::nunm_phases(-1), "nunm_phases", kTolRef, kTolCPU, 1);
   check_model<opg::NUNM<>>(variants::nunm(1), "nunm_high");
 }
 

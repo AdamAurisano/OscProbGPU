@@ -773,12 +773,13 @@ TEST_CASE("Analytic averages of a sandwiched model (NUNM): fused path, cells, ba
   opg::AnalyticAvgOptions cel;
   cel.cells = true;
   prop.set_gradient_params();
-  for (int v = 0; v < 2; v++) {
-    const NUNM::Params p = v == 0 ? variants::nunm_phases() : variants::nunm(1);
+  for (int v = 0; v < 3; v++) {  // 2: antineutrinos, complex alpha
+    const bool         nb = v == 2;
+    const NUNM::Params p  = v != 1 ? variants::nunm_phases() : variants::nunm(1);
     prop.set_params(p);
     std::vector<double> P, dP, Pc, dPc;
-    prop.avg_path_analytic_grad(ne, nd, false, P, dP, EMeasure::InvE, BinVar::LoE);
-    prop.avg_path_analytic_grad(ne, nd, false, Pc, dPc, EMeasure::InvE, BinVar::LoE, cel);
+    prop.avg_path_analytic_grad(ne, nd, nb, P, dP, EMeasure::InvE, BinVar::LoE);
+    prop.avg_path_analytic_grad(ne, nd, nb, Pc, dPc, EMeasure::InvE, BinVar::LoE, cel);
     double sg = 1;
     for (double x : dP) sg = std::max(sg, std::fabs(x));
     MESSAGE("NUNM ND variant " << v << ": cells vs default P " << max_abs_diff(Pc, P)
@@ -787,7 +788,7 @@ TEST_CASE("Analytic averages of a sandwiched model (NUNM): fused path, cells, ba
     CHECK(max_abs_diff(dPc, dP) / sg < 2e-6);
     for (int o = 0; o < 2; o++) {  // with and without cells
       const opg::AnalyticAvgOptions opt = o ? cel : opg::AnalyticAvgOptions{};
-      auto b = prop.analytic_batch(ne, nd, false, EMeasure::InvE, BinVar::LoE, opt);
+      auto b = prop.analytic_batch(ne, nd, nb, EMeasure::InvE, BinVar::LoE, opt);
       std::vector<double> bo, bd;
       prop.avg_path_analytic_batch(b, {p, variants::nunm(0)}, bo, &bd);
       const size_t nc = bo.size() / 2, nq = bd.size() / bo.size();

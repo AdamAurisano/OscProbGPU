@@ -144,10 +144,12 @@ namespace phtest {
     return m;
   }
 
-  /// Model parameters for the checks (one point per model).
+  /// Model parameters for the checks (one point per model; NUNM with complex
+  /// alpha, which antineutrinos conjugate).
   template <class Model> typename Model::Params params()
   {
-    return gradtest::param_points<Model>().front().second;
+    if constexpr (std::is_same<Model, opg::NUNM<double>>::value) return variants::nunm_phases();
+    else return gradtest::param_points<Model>().front().second;
   }
 
   /// Long-double finite-difference reference of the averaged probabilities

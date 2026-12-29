@@ -326,7 +326,7 @@ optional core Z/A), `opg_bench` modes `grad_binned` and `grad_points`, README.
   pieces per cell in a warp). Possible: cheaper shifted F1 (phases of
   mu_n c / 2 instead of two sincos per entry), balanced cells.
 * Done (NuTauOsc non-unitarity fits): NUNM analytic averages with exact
-  gradients. `Model::avg_sandwich(P, Ini, Fin)` (`has_avg_sandwich`): the
+  gradients. `Model::avg_sandwich(P, nubar, Ini, Fin)` (`has_avg_sandwich`): the
   amplitude Fin S Ini with fixed alpha, alpha^dag; B = Fin S0 W, rho_a from
   Ini^dag W, extra dFin S0 W and d rho o F gradient terms.
 * Done: non-unitary fused one-segment path (cell_fused/cell_weighted generic

@@ -1468,13 +1468,17 @@ NB_MODULE(_oscprobgpu, m)
   auto cu = bind_model<NUNM>(m, "NUNM", "3 flavours with non-unitary mixing (PMNS_NUNM).");
   cu.def("__init__",
          [](PyModel<NUNM>* self, const PyEarth& e, const std::vector<int>& d,
-            int t, int scale) {
+            int t, int scale, bool allow_high_scale) {
+           if (scale == 1 && !allow_high_scale)
+             throw std::invalid_argument("NUNM: scale=1 is disabled, its matter term is wrong (README, Differences from OscProb); allow_high_scale=True to compare with OscProb");
            new (self) PyModel<NUNM>(to_earth(e), d, t);
-           self->params.scale = scale;
+           self->params.scale            = scale;
+           self->params.allow_high_scale = allow_high_scale;
          },
          "earth"_a = PyEarth(opg::PremModel()), "devices"_a = std::vector<int>{},
-         "threads"_a = 0, "scale"_a = 0,
-         "scale: 0 = low-scale, 1 = high-scale scenario.")
+         "threads"_a = 0, "scale"_a = 0, "allow_high_scale"_a = false,
+         "scale: 0 = low-scale; 1 = OscProb's high-scale scenario, whose matter term is wrong "
+         "(refused unless allow_high_scale).")
       .def("set_alpha",
            [](PyModel<NUNM>& w, int i, int j, double v, double ph) {
              w.dirty = true;

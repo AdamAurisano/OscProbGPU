@@ -41,16 +41,20 @@ namespace refcmp {
     return p;
   }
 
+  // In all of these, only = 0 (1) restricts the comparison to neutrinos
+  // (antineutrinos).
+
   /// Fixed-path reference: file [2][nE][N][N]; engine out[a][b][iE].
   template <class Model>
   Result compare_path(opg::Propagator<Model>& prop, const std::string& file,
-                      const std::vector<opg::Segment<double>>& path)
+                      const std::vector<opg::Segment<double>>& path, int only = -1)
   {
     constexpr int N   = Model::N;
     auto          E   = npy::load<double>("grid_E_test.npy");
     auto          ref = npy::load<double>(file);
     Result        r;
     for (int nb = 0; nb < 2; nb++) {
+      if (only >= 0 && nb != only) continue;
       auto out = prop.prob_path(E.data, path, nb == 1);
       for (size_t ie = 0; ie < E.size(); ie++)
         for (int a = 0; a < N; a++)
@@ -63,7 +67,7 @@ namespace refcmp {
 
   /// PREM grid reference: file [2][nC][nE][N][N]; engine probs[nb][a][b][iC][iE].
   template <class Model>
-  Result compare_prem(opg::Propagator<Model>& prop, const std::string& file)
+  Result compare_prem(opg::Propagator<Model>& prop, const std::string& file, int only = -1)
   {
     constexpr int N   = Model::N;
     auto          E   = npy::load<double>("grid_E_prem.npy");
@@ -74,7 +78,7 @@ namespace refcmp {
     prop.calculate(opg::Flavor::Both);
     const double* P = prop.probs();
     Result        r;
-    for (int nb = 0; nb < 2; nb++)
+    for (int nb = only == 1 ? 1 : 0; nb < (only == 0 ? 1 : 2); nb++)
       for (size_t ic = 0; ic < nC; ic++)
         for (size_t ie = 0; ie < nE; ie++)
           for (int a = 0; a < N; a++)
@@ -88,7 +92,7 @@ namespace refcmp {
   /// Event-list mode over the same PREM grid points (checks prob_points).
   template <class Model>
   Result compare_points(opg::Propagator<Model>& prop, const std::string& file,
-                        size_t step = 7)
+                        size_t step = 7, int only = -1)
   {
     constexpr int        N   = Model::N;
     auto                 E   = npy::load<double>("grid_E_prem.npy");
@@ -100,6 +104,7 @@ namespace refcmp {
     std::vector<size_t>  idx;
     for (size_t k = 0; k < 2 * nC * nE; k += step) {
       size_t b = k / (nC * nE), ic = (k / nE) % nC, ie = k % nE;
+      if (only >= 0 && int(b) != only) continue;
       e.push_back(E[ie]);
       c.push_back(C[ic]);
       nb.push_back(uint8_t(b));

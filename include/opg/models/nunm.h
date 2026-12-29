@@ -7,11 +7,18 @@
 /// The mixing matrix is N = alpha U with alpha lower-triangular. Initial
 /// flavour states are rotated by alpha^dagger, propagated with
 ///   H = Hms/2E + alpha^dag V alpha             (scale 0, low scale)
-///   H = Hms/2E + alpha^-1 V (alpha^dag)^-1     (scale 1, high scale)
 /// where V = diag(Vcc - Vnc, -Vnc, -Vnc), and the final state is rotated
-/// by alpha. In the high-scale scenario the rows of alpha are normalised
-/// (once, in prepare(); see the note in the README about OscProb applying
-/// this inside PropagatePath).
+/// by alpha. For antineutrinos N -> N^*, so alpha -> alpha^* along with
+/// U -> U^* and V -> -V. OscProb (7c06b3e) leaves alpha unconjugated, which
+/// violates CPT in vacuum, P(nubar_a -> nubar_b) != P(nu_b -> nu_a), when a
+/// phase of alpha is non-zero; the results differ from it only there.
+///
+/// Scale 1 is OscProb's high-scale scenario,
+///   H = Hms/2E + alpha^-1 V (alpha^dag)^-1,
+/// with the rows of alpha normalised first (once, in prepare(); see the
+/// README). This matter term does not reproduce the evolution with a
+/// decoupled heavy state, so prepare() refuses scale 1 unless
+/// allow_high_scale is set (for comparisons with OscProb only).
 ///////////////////////////////////////////////////////////////////////////////
 
 #ifndef OPG_MODELS_NUNM_H
@@ -32,6 +39,7 @@ namespace opg {
   template <class S> struct NUNMParams {
       MixingParamsT<3, S> mix;
       int                 scale          = 0;   ///< 0 = low, 1 = high scale
+      bool                allow_high_scale = false;  ///< accept scale 1 (known wrong matter term)
       S                   alpha[3][3]    = {};  ///< values (lower triangle)
       S                   alpha_ph[3][3] = {};  ///< phases (i > j)
       S                   fracVnc        = S(1);  ///< NC potential fraction
@@ -109,6 +117,7 @@ namespace opg {
         ParamsT<S> q;
         q.mix   = cast_mixing<S>(p.mix);
         q.scale = p.scale;
+        q.allow_high_scale = p.allow_high_scale;
         for (int i = 0; i < 3; i++)
           for (int j = 0; j < 3; j++) {
             q.alpha[i][j]    = S(p.alpha[i][j]);
@@ -129,6 +138,10 @@ namespace opg {
         using C = Complex<S>;
         if (p.scale != 0 && p.scale != 1)
           throw std::invalid_argument("NUNM: scale must be 0 or 1");
+        if (p.scale == 1 && !p.allow_high_scale)
+          throw std::invalid_argument(
+              "NUNM: the high-scale scenario (scale 1) is disabled, its matter term is wrong "
+              "(see README, Differences from OscProb); set allow_high_scale to compare with OscProb");
 
         PreparedT<S> out;
         prepare_hermitian3_generic<S>(p.mix, out.common);
@@ -224,25 +237,26 @@ namespace opg {
             Complex<S> w(S(0), S(0));
             OPG_UNROLL
             for (int k = 0; k < 3; k++) w += P.L(i, k) * V[k] * P.Rm(k, j);
-            H(i, j) = h + w;
+            H(i, j) = !nubar ? h + w : h + conj(w);  // V real: (alpha^* sandwich) = conj(w)
           }
         }
       }
 
       /// The amplitude's fixed factors for the analytic averages: initial
-      /// states alpha^dagger, final rotation alpha (as initial(), finalize()).
+      /// states alpha^dagger, final rotation alpha (as initial(), finalize()),
+      /// conjugated for antineutrinos.
       template <class S>
-      OPG_HD OPG_INLINE static void avg_sandwich(const PreparedT<S>& P, Mat<3, S>& ini,
-                                                 Mat<3, S>& fin)
+      OPG_HD OPG_INLINE static void avg_sandwich(const PreparedT<S>& P, bool nubar,
+                                                 Mat<3, S>& ini, Mat<3, S>& fin)
       {
-        ini = P.alphaD;
-        fin = P.alpha;
+        ini = conj_if(P.alphaD, nubar);
+        fin = conj_if(P.alpha, nubar);
       }
 
-      OPG_HD OPG_INLINE static Mat<3, R> initial(const Prepared& P, bool)
+      OPG_HD OPG_INLINE static Mat<3, R> initial(const Prepared& P, bool nubar)
       {
         // Columns are alpha^dagger e_a (PMNS_NUNM::ApplyAlphaDagger)
-        return P.alphaD;
+        return conj_if(P.alphaD, nubar);
       }
 
       OPG_HD OPG_INLINE static void step(const Prepared& P, R E, bool nubar,
@@ -251,20 +265,20 @@ namespace opg {
         hermitian3_step<NUNM, R>(P, E, nubar, s, S);
       }
 
-      OPG_HD OPG_INLINE static void finalize(const Prepared& P, bool,
+      OPG_HD OPG_INLINE static void finalize(const Prepared& P, bool nubar,
                                              Mat<3, R>& S)
       {
-        apply_operator<3, R>(P.alpha, S);  // PMNS_NUNM::ApplyAlpha
+        apply_operator<3, R>(conj_if(P.alpha, nubar), S);  // PMNS_NUNM::ApplyAlpha
       }
 
       // --- gradients ---------------------------------------------------------
       /// dS_k = d(alpha^dagger)/dp_k
       template <int K>
       OPG_HD OPG_INLINE static void initial_grad(const PreparedT<Dual<R, K>>& PD,
-                                                 bool, Mat<3, R> (&dS)[K])
+                                                 bool nubar, Mat<3, R> (&dS)[K])
       {
         OPG_UNROLL
-        for (int k = 0; k < K; k++) dS[k] = derivative<K>(PD.alphaD, k);
+        for (int k = 0; k < K; k++) dS[k] = conj_if(derivative<K>(PD.alphaD, k), nubar);
       }
 
       template <int K>
@@ -281,14 +295,15 @@ namespace opg {
       template <int K>
       OPG_HD OPG_INLINE static void finalize_grad(const Prepared&               P,
                                                   const PreparedT<Dual<R, K>>& PD,
-                                                  bool, Mat<3, R>& S,
+                                                  bool nubar, Mat<3, R>& S,
                                                   Mat<3, R> (&dS)[K])
       {
+        const Mat<3, R> al = conj_if(P.alpha, nubar);
         OPG_UNROLL
         for (int k = 0; k < K; k++) {
-          apply_operator<3, R>(P.alpha, dS[k]);
+          apply_operator<3, R>(al, dS[k]);
           Mat<3, R> t = S;
-          apply_operator<3, R>(derivative<K>(PD.alpha, k), t);
+          apply_operator<3, R>(conj_if(derivative<K>(PD.alpha, k), nubar), t);
           OPG_UNROLL
           for (int i = 0; i < 3; i++)
             OPG_UNROLL
@@ -303,44 +318,44 @@ namespace opg {
       OPG_HERMITIAN3_ADJOINT_STEPS(NUNM, true)
 
       /// Sb = alpha^dag Fb, Fb the cotangent of the final amplitude F = alpha S.
-      OPG_HD OPG_INLINE static void adj_final(const Prepared& P, bool, const Mat<3, R>& S,
+      OPG_HD OPG_INLINE static void adj_final(const Prepared& P, bool nubar, const Mat<3, R>& S,
                                               const R* w, size_t stride, Mat<3, R>& Sb)
       {
         Mat<3, R> F = S, Fb;
-        apply_operator<3, R>(P.alpha, F);
+        apply_operator<3, R>(conj_if(P.alpha, nubar), F);
         amplitude_adj_final<3, R>(F, w, stride, Fb);
-        Sb = matmul(P.alphaD, Fb);
+        Sb = matmul(conj_if(P.alphaD, nubar), Fb);
       }
 
       /// adj_final for a given cotangent Fb of the final amplitude alpha S
       /// (avg/prod_height.h).
-      OPG_HD OPG_INLINE static void adj_final_cot(const Prepared& P, bool, const Mat<3, R>&,
+      OPG_HD OPG_INLINE static void adj_final_cot(const Prepared& P, bool nubar, const Mat<3, R>&,
                                                   const Mat<3, R>& Fb, Mat<3, R>& Sb)
       {
-        Sb = matmul(P.alphaD, Fb);
+        Sb = matmul(conj_if(P.alphaD, nubar), Fb);
       }
 
       /// adj_contract_final for a given cotangent Fb of the final amplitude.
       template <int K>
-      OPG_HD OPG_INLINE static void adj_contract_final_cot(const PreparedT<Dual<R, K>>& PD, bool,
+      OPG_HD OPG_INLINE static void adj_contract_final_cot(const PreparedT<Dual<R, K>>& PD, bool nubar,
                                                            const Mat<3, R>& S,
                                                            const Mat<3, R>& Fb, R (&acc)[K])
       {
-        contract_full<K>(matmul(Fb, adjoint(S)), PD.alpha, acc);
+        contract_full<K>(matmul(Fb, adjoint(S)), conj_if(PD.alpha, nubar), acc);
       }
 
       /// acc[k] += Re tr(lam^dag d(alpha^dagger)_k), lam the cotangent of the
       /// initial state.
       template <int K>
-      OPG_HD OPG_INLINE static void adj_contract_initial(const PreparedT<Dual<R, K>>& PD, bool,
+      OPG_HD OPG_INLINE static void adj_contract_initial(const PreparedT<Dual<R, K>>& PD, bool nubar,
                                                          const Mat<3, R>& lam, R (&acc)[K])
       {
-        contract_full<K>(lam, PD.alphaD, acc);
+        contract_full<K>(lam, conj_if(PD.alphaD, nubar), acc);
       }
 
       /// acc[k] += Re tr(Fb^dag dalpha_k S) = Re sum_ij conj((Fb S^dag)_ij) dalpha_k,ij.
       template <int K>
-      OPG_HD OPG_INLINE static void adj_contract_final(const PreparedT<Dual<R, K>>& PD, bool,
+      OPG_HD OPG_INLINE static void adj_contract_final(const PreparedT<Dual<R, K>>& PD, bool nubar,
                                                        const Mat<3, R>& S, const R* w,
                                                        size_t stride, R (&acc)[K])
       {
@@ -349,12 +364,25 @@ namespace opg {
         for (int i = 0; i < 3; i++)
           OPG_UNROLL
           for (int j = 0; j < 3; j++) F(i, j) = Complex<R>(PD.alpha(i, j).re.v, PD.alpha(i, j).im.v);
-        F = matmul(F, S);
+        F = matmul(conj_if(F, nubar), S);
         amplitude_adj_final<3, R>(F, w, stride, Fb);
-        contract_full<K>(matmul(Fb, adjoint(S)), PD.alpha, acc);
+        contract_full<K>(matmul(Fb, adjoint(S)), conj_if(PD.alpha, nubar), acc);
       }
 
     private:
+      /// M, or its complex conjugate for antineutrinos (N -> N^*).
+      template <class S>
+      OPG_HD OPG_INLINE static Mat<3, S> conj_if(const Mat<3, S>& M, bool nubar)
+      {
+        if (!nubar) return M;
+        Mat<3, S> c;
+        OPG_UNROLL
+        for (int i = 0; i < 3; i++)
+          OPG_UNROLL
+          for (int j = 0; j < 3; j++) c(i, j) = conj(M(i, j));
+        return c;
+      }
+
       /// acc[k] += Re sum_ij conj(X_ij) dM_k,ij (general complex M).
       template <int K>
       OPG_HD OPG_INLINE static void contract_full(const Mat<3, R>& X,

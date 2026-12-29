@@ -46,17 +46,21 @@ def make(tag, devices):
             p.set_ferm_coup(0.5, 1.0, 0.8)
     elif tag.startswith("nunm"):
         p = set_nominal(opg.NUNM(devices=devices,
-                                 scale=1 if tag == "nunm_high" else 0))
+                                 scale=1 if tag == "nunm_high" else 0,
+                                 allow_high_scale=tag == "nunm_high"))
         if tag in ("nunm", "nunm_high"):
             for (i, j), v in {(0, 0): .05, (1, 0): .06, (2, 0): .07,
                               (1, 1): .08, (2, 1): .09, (2, 2): .1}.items():
                 p.set_alpha(i, j, v, 0)
         else:
+            # OscProb does not conjugate alpha for antineutrinos: its reference
+            # antineutrinos are ours with the phases reversed ("nunm_phases_rev")
+            sign = -1 if tag == "nunm_phases_rev" else 1
             p.set_alpha(0, 0, -0.03, 0)
-            p.set_alpha(1, 0, 0.02, 0.4)
-            p.set_alpha(2, 0, 0.04, -2.0)
+            p.set_alpha(1, 0, 0.02, sign * 0.4)
+            p.set_alpha(2, 0, 0.04, sign * -2.0)
             p.set_alpha(1, 1, -0.01, 0)
-            p.set_alpha(2, 1, 0.05, 1.2)
+            p.set_alpha(2, 1, 0.05, sign * 1.2)
             p.set_alpha(2, 2, -0.02, 0)
             p.set_frac_vnc(0.7)
     elif tag in STERILE_N:
@@ -178,19 +182,30 @@ TAGS = ["fast", "fast_io", "nsi", "nsi_phases", "nunm", "nunm_phases",
 
 @pytest.mark.parametrize("tag", TAGS)
 def test_reference(tag, devices):
-    p = make(tag, devices)
+    # one model per sign: OscProb's nunm_phases antineutrinos need the reversed phases
+    models = [make(tag, devices)] * 2
+    if tag == "nunm_phases":
+        models[1] = make("nunm_phases_rev", devices)
     E = load("grid_E_test.npy")
     for path, kind in ((TEST_PATH, "testpath"), (VAC_PATH, "vacuum")):
         ref = load(f"{tag}_{kind}.npy")                      # [nb][iE][a][b]
-        got = np.stack([p.prob_path(E, path, nubar=bool(nb)) for nb in (0, 1)])
+        got = np.stack([models[nb].prob_path(E, path, nubar=bool(nb)) for nb in (0, 1)])
         got = got.transpose(0, 3, 1, 2)                       # -> [nb][iE][a][b]
         assert np.abs(got - ref).max() < 1e-10, kind
 
     Ep, C = load("grid_E_prem.npy"), load("grid_cosZ.npy")
-    p.set_grid(Ep, C)
-    p.calculate()
-    got = p.probs().transpose(0, 3, 4, 1, 2)                  # -> [nb][iC][iE][a][b]
+    got = []
+    for nb, p in enumerate(models):
+        p.set_grid(Ep, C)
+        p.calculate()
+        got.append(np.array(p.probs()[nb]))
+    got = np.stack(got).transpose(0, 3, 4, 1, 2)              # -> [nb][iC][iE][a][b]
     assert np.abs(got - load(f"{tag}_prem.npy")).max() < 1e-10
+
+
+def test_nunm_high_scale_disabled(devices):
+    with pytest.raises(ValueError):
+        opg.NUNM(devices=devices, scale=1)
 
 
 @pytest.mark.parametrize("tag", ["sidereal", "sidereal_fixed"])

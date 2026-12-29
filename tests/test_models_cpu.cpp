@@ -14,12 +14,12 @@ namespace {
 
   template <class Model>
   void check_all(opg::Propagator<Model>& prop, const std::string& tag,
-                 double tol = kTolCPU, bool bitwise_port = false)
+                 double tol = kTolCPU, bool bitwise_port = false, int only = -1)
   {
-    auto rt = refcmp::compare_path(prop, tag + "_testpath.npy", refcmp::test_path());
-    auto rv = refcmp::compare_path(prop, tag + "_vacuum.npy", refcmp::vacuum_path());
-    auto rp = refcmp::compare_prem(prop, tag + "_prem.npy");
-    auto re = refcmp::compare_points(prop, tag + "_prem.npy");
+    auto rt = refcmp::compare_path(prop, tag + "_testpath.npy", refcmp::test_path(), only);
+    auto rv = refcmp::compare_path(prop, tag + "_vacuum.npy", refcmp::vacuum_path(), only);
+    auto rp = refcmp::compare_prem(prop, tag + "_prem.npy", only);
+    auto re = refcmp::compare_points(prop, tag + "_prem.npy", 7, only);
     MESSAGE(tag << ": testpath max|dP| = " << rt.max_abs << " (" << rt.n_exact
                 << "/" << rt.n << " exact), vacuum " << rv.max_abs << " ("
                 << rv.n_exact << "/" << rv.n << "), prem " << rp.max_abs
@@ -124,10 +124,71 @@ TEST_CASE("NUNM (CPU) matches OscProb PMNS_NUNM")
   opg::Propagator<opg::NUNM<>> prop;
   prop.set_params(variants::nunm(0));
   check_all(prop, "nunm", kTolCPU, true);
+  // OscProb does not conjugate alpha for antineutrinos (nunm.h): its
+  // antineutrinos are ours with the phases of alpha reversed.
   prop.set_params(variants::nunm_phases());
-  check_all(prop, "nunm_phases", kTolCPU, true);
+  check_all(prop, "nunm_phases", kTolCPU, true, 0);
+  prop.set_params(variants::nunm_phases(-1));
+  check_all(prop, "nunm_phases", kTolCPU, true, 1);
   prop.set_params(variants::nunm(1));
   check_all(prop, "nunm_high");
+}
+
+TEST_CASE("NUNM: CPT in vacuum and matter, high scale disabled")
+{
+  using M = opg::NUNM<>;
+  opg::Propagator<M>        prop;
+  const std::vector<double> E{0.3, 0.8, 2.0, 5.0, 20.0};
+  const size_t              nE = E.size();
+  const auto                p  = variants::nunm_phases();
+  prop.set_params(p);
+
+  // CPT: P(nubar_a -> nubar_b) = P(nu_b -> nu_a) in vacuum, for any N.
+  auto   nu = prop.prob_path(E, refcmp::vacuum_path(), false);
+  auto   nb = prop.prob_path(E, refcmp::vacuum_path(), true);
+  double d = 0, cp = 0;
+  for (int a = 0; a < 3; a++)
+    for (int b = 0; b < 3; b++)
+      for (size_t i = 0; i < nE; i++) {
+        d  = std::max(d, std::fabs(nb[(a * 3 + b) * nE + i] - nu[(b * 3 + a) * nE + i]));
+        cp = std::max(cp, std::fabs(nb[(a * 3 + b) * nE + i] - nu[(a * 3 + b) * nE + i]));
+      }
+  MESSAGE("NUNM vacuum CPT max |dP| = " << d << ", CP " << cp);
+  CHECK(d < 1e-13);
+  CHECK(cp > 1e-3);  // the phases do something
+
+  // CPT in constant density: P(nubar_a -> nubar_b; V) = P(nu_b -> nu_a; -V).
+  // Z/A = -1/2 and frac_vnc -> -frac_vnc / 3 flip both potentials.
+  auto q    = p;
+  q.fracVnc = -p.fracVnc / 3;
+  nb        = prop.prob_path(E, {{3000, 4, 0.5, 0}}, true);
+  prop.set_params(q);
+  nu = prop.prob_path(E, {{3000, 4, -0.5, 0}}, false);
+  prop.set_params(p);
+  double dm = 0;
+  for (int a = 0; a < 3; a++)
+    for (int b = 0; b < 3; b++)
+      for (size_t i = 0; i < nE; i++)
+        dm = std::max(dm, std::fabs(nb[(a * 3 + b) * nE + i] - nu[(b * 3 + a) * nE + i]));
+  MESSAGE("NUNM matter CPT max |dP| = " << dm);
+  CHECK(dm < 1e-13);
+
+  // The same for the analytic averages (their own initial and final rotations).
+  const std::vector<double> edges{1.0, 1.5, 2.5, 4.0};
+  auto an = prop.avg_path_analytic(edges, refcmp::vacuum_path(), false);
+  auto ab = prop.avg_path_analytic(edges, refcmp::vacuum_path(), true);
+  d = 0;
+  for (int a = 0; a < 3; a++)
+    for (int b = 0; b < 3; b++)
+      for (size_t i = 0; i < 3; i++)
+        d = std::max(d, std::fabs(ab[(a * 3 + b) * 3 + i] - an[(b * 3 + a) * 3 + i]));
+  CHECK(d < 1e-12);
+
+  // High scale refused unless asked for.
+  M::Params h = variants::nunm(1);
+  CHECK_NOTHROW(prop.set_params(h));
+  h.allow_high_scale = false;
+  CHECK_THROWS_AS(prop.set_params(h), std::invalid_argument);
 }
 
 TEST_CASE("Sterile 3+1 (CPU) matches OscProb PMNS_Sterile(4)")
